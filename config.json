@@ -1,0 +1,7 @@
+{
+  "host": "SUNUCU_IP",
+  "port": 25565,
+  "username": "Claude",
+  "version": "1.21.10",
+  "wanderRadius": 20
+}
