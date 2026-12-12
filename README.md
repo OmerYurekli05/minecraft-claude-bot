@@ -84,7 +84,7 @@ bir süreçte çalışır, chat'e yazmaz (spam olmasın diye), sadece Claude'dan
 
 | Komut | Ne yapar |
 |---|---|
-| `bot ekip kur [1-10]` | Ekip kurar (varsayılan 5). Meslekler sırayla: bekçi, oduncu, bekçi, çiftçi, madenci, bekçi, oduncu, muhafız, bekçi, madenci |
+| `bot ekip kur [1-10]` | Ekip kurar (varsayılan 5), herkes bekçi olur. `config.json`'da `"karisikKadro": true` ise sırayla bekçi, oduncu, bekçi, çiftçi, madenci, bekçi, oduncu, muhafız, bekçi, madenci gelir |
 | `bot ekip ekle [sayı] [meslek]` | Belli meslekte yeni bot ekler (`bot ekip ekle 2 bekçi`) |
 | `bot ekip çıkar [isim\|meslek\|hepsi]` | Bot(lar)ı ekipten çıkarır |
 | `bot ekip dağıt` | Bütün ekibi kapatır |
@@ -105,7 +105,7 @@ bir süreçte çalışır, chat'e yazmaz (spam olmasın diye), sadece Claude'dan
 
 **Meslekler**
 
-- **Bekçi:** Köyün kendi bölgesinde 8 noktalı bir tur atar, noktalarda durup etrafa bakar, arada bölgedeki oyuncuların yanına gidip onları kollar. Bekçiler köyün etrafına saat kadranı gibi eşit dağıtılır.
+- **Bekçi:** Köyün kendi bölgesinde 8 noktalı bir tur atar, noktalarda durup etrafa bakar, arada bölgedeki oyuncuların yanına gidip onları kollar. Kılıcını (yoksa baltasını) hep elinde tutar. Kılıcı olmayanları Claude sohbette duyurur, kılıç atılınca alıp kuşanırlar. Bekçiler köyün etrafına saat kadranı gibi eşit dağıtılır.
 - **Oduncu:** Sürekli gerçek ağaçlardan odun keser. Her oduncu ve madenciye köyün dışında ayrı bir yönde çalışma bölgesi verilir, aynı ağaca saldırmazlar. Çantası dolunca depoya bırakır.
 - **Madenci:** Kazması yoksa (sandık ve odun açıksa depodan alır ya da kendisi yapar; kapalıysa) "kazma atarsanız madene inerim" der ve kazma gelene kadar köyde nöbet tutar. Kazmayı alınca madene iner, sonra taş kazmaya geçip maden kazar. Karanlıkta kömür ve çubuktan meşale yapıp diker.
 - **Çiftçi:** Köydeki tarlayı biçer ve yeniden eker.

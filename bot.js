@@ -838,9 +838,26 @@ async function gearTick () {
     }
     const shield = bot.inventory.items().find(i => i.name === 'shield')
     if (shield && !bot.inventory.slots[45]) await bot.equip(shield, 'off-hand')
+    await weaponReadyTick()
   } catch (e) {
     log('Zırh giyemedim:', e.message)
   } finally { gearBusy = false }
+}
+
+// Devriyedeki/korumadaki bot kılıcını (yoksa baltasını) hep elinde tutar.
+// Silahı yoksa bir kere şefe söyler; sonradan kılıç atılınca kuşanıp "aldım" der.
+async function weaponReadyTick () {
+  const guarding = S.mode === 'devriye' || S.mode === 'koru'
+  if (!guarding || S.job || S.shooting || S.eating || S.target) return
+  const has = bot.inventory.items().some(i => WEAPONS.includes(i.name))
+  if (has) {
+    await equipWeapon()
+    if (S.noWeaponReported) { S.noWeaponReported = false; report('gotweapon') }
+  } else if (!S.noWeaponReported) {
+    S.noWeaponReported = true
+    report('noweapon')
+    if (!WORKER) sayOnce('noweapon', 'Kılıcım yok, nöbet tutuyorum ama biri bana bir kılıç atarsa daha iyi korurum.', 10 * 60000)
+  }
 }
 
 // ---------- Uyku ----------
@@ -1430,6 +1447,7 @@ function applyRole (role, args = {}) {
       S.mode = S.baseMode = 'gez'
   }
   resume()
+  setTimeout(safe(gearTick), 1500) // bekçi/muhafız olduysa kılıcını hemen eline alsın
 }
 
 // Envanter dolunca depodaki sandığa/varile alet, zırh ve yemek dışındakileri bırakır

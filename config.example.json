@@ -4,11 +4,13 @@
   "_nasıl_3": "Sunucu farklı bir port kullanıyorsa port alanını da değiştir. Sonra tekrar 'npm start' de.",
   "_nasıl_4": "config.json git'e eklenmez, yazdığın IP repoda görünmez. _nasıl satırlarını silmen gerekmez, bot bunları okumaz.",
   "_nasıl_5": "odunKes: false iken botlar hiç ağaç kesmez. sandikKullan: false iken hiçbir sandığa dokunmazlar. Açmak için true yap.",
+  "_nasıl_6": "karisikKadro: false iken 'bot ekip kur' herkesi bekçi yapar. true olursa bekçi, çiftçi, madenci, muhafız karışık gelir.",
   "host": "SUNUCU_IP",
   "port": 25565,
   "username": "Claude",
   "version": "1.21.10",
   "wanderRadius": 20,
   "odunKes": false,
-  "sandikKullan": false
+  "sandikKullan": false,
+  "karisikKadro": false
 }

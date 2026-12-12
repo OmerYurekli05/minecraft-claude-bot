@@ -55,8 +55,10 @@ function createEkip ({ say, log, config, prefix, getBot, getHome, getDepot, onAl
   // Güvenlik ayarları (varsayılan kapalı): odun kesme ve sandık kullanma
   const ALLOW_WOOD = !!(config && config.odunKes === true)
   const ALLOW_CHEST = !!(config && config.sandikKullan === true)
-  // Odun kapalıysa varsayılan kadroda oduncu yok
-  const plan = ALLOW_WOOD ? PLAN : PLAN.map(r => r === 'oduncu' ? 'bekci' : r)
+  // Varsayılan kadro: herkes bekçi. config.karisikKadro true ise karışık meslekler (odun kapalıysa oduncu yerine bekçi)
+  const plan = !(config && config.karisikKadro === true)
+    ? ['bekci']
+    : (ALLOW_WOOD ? PLAN : PLAN.map(r => r === 'oduncu' ? 'bekci' : r))
   const members = new Map() // name -> member
   let village = null // { center: {x,y,z}, radius }
   let depot = null
@@ -328,6 +330,11 @@ function createEkip ({ say, log, config, prefix, getBot, getHome, getDepot, onAl
             ? `${m.name}'in kazması yok. Kazma atarsanız madene iner, o zamana kadar köyde nöbet tutuyor.`
             : `${m.name} kazma istiyor. Biri kazma atabilir${ALLOW_CHEST ? ' ya da depoya koyabilir' : ''} mi?`, 10 * 60000)
         }
+        break
+      case 'noweapon': m.noWeapon = true; break
+      case 'gotweapon':
+        m.noWeapon = false
+        decide(`${m.name} kılıcını kuşandı.`, 'gotweapon_' + m.name, 5 * 60000)
         break
       case 'gottool':
         m.needToolAt = null
@@ -655,6 +662,14 @@ function createEkip ({ say, log, config, prefix, getBot, getHome, getDepot, onAl
   }
 
   // Ekip botları dünyanın doğuş noktasında girer; köy çok uzaktaysa bunu bir kere duyur ve ışınlama öner
+  // Kılıcı olmayan bekçileri toplu duyur (yardımcılar sohbete yazmadığı için şef söyler)
+  function weaponTick () {
+    const unarmed = list().filter(m => m.online && m.noWeapon).map(m => m.name)
+    if (!unarmed.length) return
+    announce('noweapon_' + unarmed.join(','),
+      `Kılıcı olmayanlar: ${unarmed.join(', ')}. Birer kılıç (ya da balta) atarsanız alıp kuşanırlar.`, 10 * 60000)
+  }
+
   function farTick () {
     if (!village) return
     const far = list().filter(m => m.online && m.status && !m.farNoted && d2(m.status.pos, village.center) > 150)
@@ -677,6 +692,7 @@ function createEkip ({ say, log, config, prefix, getBot, getHome, getDepot, onAl
     }
     morningTick(night)
     farTick()
+    weaponTick()
     if (!auto) return
     nightTick(night)
     alarmTick(now)
