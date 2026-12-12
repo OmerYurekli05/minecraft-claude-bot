@@ -230,6 +230,15 @@ function report (type, data = {}) {
 
 let safeMoves, digMoves
 
+// ---------- Performans ----------
+// Her bot dünyayı ayrı yükler; varsayılan 12 chunk (625 chunk) köyde duran botlar için gereksiz.
+// Sunucuya daha az chunk göndermesini söyleriz: bekçi/çiftçi 3, madenci 4 (48 blok maden tarar), şef 6.
+function viewDistanceFor () {
+  if (config.gorusMesafesi) return config.gorusMesafesi
+  if (!WORKER) return 6
+  return S.role === 'madenci' ? 4 : 3
+}
+
 // ---------- Bağlantı ----------
 function createBot () {
   bot = mineflayer.createBot({
@@ -237,12 +246,17 @@ function createBot () {
     port: config.port,
     username: USERNAME,
     version: config.version,
-    auth: 'offline'
+    auth: 'offline',
+    viewDistance: viewDistanceFor()
   })
   bot.loadPlugin(pathfinder)
 
   bot.once('spawn', () => {
     log(`Sunucuya girdim: ${config.host}:${config.port} olarak ${bot.username}`)
+    // Yol hesabı: tek seferde daha az düşün (işlemci tepe yaparak donmasın), en fazla 3-4 sn hesapla.
+    // (pathfinder eklentisi girişten sonra yüklendiği için burada ayarlanır)
+    bot.pathfinder.thinkTimeout = WORKER ? 3000 : 4000
+    bot.pathfinder.tickTimeout = WORKER ? 15 : 25
     resetState()
 
     safeMoves = new Movements(bot)
@@ -269,8 +283,9 @@ function createBot () {
       setTimeout(() => say(pick(['Selam millet!', 'Ben geldim!', 'Selam! Komutlar için "bot yardım" yazın.'])), rand(1500, 4000))
     }
     conn.lastSpawn = Date.now()
-    intervals.push(setInterval(safe(brain), 250))
-    intervals.push(setInterval(safe(eatTick), 1000))
+    // Yardımcılar saniyede 2 kez düşünür (şef 4 kez): savaşta vuruş aralığı zaten 600-800 ms, fark edilmez
+    intervals.push(setInterval(safe(brain), WORKER ? 500 : 250))
+    intervals.push(setInterval(safe(eatTick), WORKER ? 2000 : 1000))
     intervals.push(setInterval(safe(sleepTick), 5000))
     intervals.push(setInterval(safe(gearTick), 8000))
     if (WORKER) intervals.push(setInterval(safe(statusTick), 4000))
@@ -631,7 +646,8 @@ function modeTick (owner) {
     bot.pathfinder.setGoal(new GoalNear(x, center.y, z, 2))
     S.moveStarted = now
     // Bazen hemen yürür, bazen uzun uzun etrafa bakar
-    S.nextWander = now + (Math.random() < 0.25 ? rand(12000, 25000) : rand(3000, 9000))
+    // Yardımcılar daha seyrek yer değiştirir (her yürüyüş yeni bir yol hesabı demek)
+    S.nextWander = now + (Math.random() < 0.25 ? rand(12000, 25000) : rand(3000, 9000)) * (WORKER ? 1.8 : 1)
   }
   if (!moving) idleTick()
 }
@@ -1339,6 +1355,9 @@ function applyRole (role, args = {}) {
   if (!bot.entity) return
   const center = v3(args.center)
   log('Yeni meslek:', role, JSON.stringify(args))
+  // Meslek değişince görüş mesafesini de ayarla (madenci biraz daha uzağı görür)
+  const vd = viewDistanceFor()
+  if (bot.settings && bot.settings.viewDistance !== vd) { try { bot.setSettings({ viewDistance: vd }) } catch (e) {} }
   switch (role) {
     case 'bekci': // köyde kendi bölgesinde devriye
       S.mode = S.baseMode = 'devriye'

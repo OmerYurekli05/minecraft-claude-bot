@@ -24,6 +24,17 @@ npm install
 
 İstersen `"home": { "x": 0, "y": 64, "z": 0 }` ve `"depot": { ... }` ekleyerek evini ve deposunu baştan verebilirsin.
 
+### Performans
+
+Her bot dünyayı kendi belleğine ayrı yüklediği için botlar bilgisayarı yorabilir. Bu yüzden:
+
+- **Görüş mesafesi kısa:** Yardımcılar sunucudan 3 chunk (madenci 4), Claude 6 chunk ister. Varsayılan 12 chunk'tır. `config.json`'a `"gorusMesafesi": 8` gibi bir değer yazarak hepsini değiştirebilirsin.
+- **Düşünme sıklığı:** Yardımcılar saniyede 2 kez düşünür, Claude 4 kez.
+- **Yol hesabı:** Tek seferde kısa sürer, uzun yolda işlemci tepe yapmaz.
+- **Gezinme:** Yardımcılar daha seyrek yer değiştirir.
+
+Bot sayısını azaltmak da işe yarar (`bot ekip çıkar claude_5`).
+
 ### Yapıları koruma ayarları
 
 Varsayılan olarak botlar **hiç ağaç kesmez ve hiçbir sandığa dokunmaz**:
