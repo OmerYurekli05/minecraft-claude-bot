@@ -25,7 +25,7 @@ npm install
 }
 ```
 
-İstersen `"home": { "x": 0, "y": 64, "z": 0 }` ekleyerek evini baştan verebilirsin.
+İstersen `"home": { "x": 0, "y": 64, "z": 0 }` ve `"depot": { ... }` ekleyerek evini ve deposunu baştan verebilirsin.
 
 ## Çalıştırma
 
@@ -51,6 +51,7 @@ npm start
 | `bot kazma yap` | Odundan tahta, çubuk, çalışma masası ve kazma yapar (taş varsa taş kazma) |
 | `bot tarla [yarıçap]` | Buğday, havuç, patates, pancar biçer ve yeniden eker |
 | `bot ev burası` / `bot eve git` | Evini belirler / eve döner |
+| `bot depo burası` | Ortak depo: 6 blok içindeki sandık/variller. Botlar fazlalıkları buraya bırakır, yemek ve kazmayı buradan alır. Başka sandığa dokunmazlar |
 | `bot ver` / `bot hepsini ver` | Topladıklarını sana atar |
 | `bot envanter` / `bot saat` / `bot hava` / `bot espri` | Bilgi ve eğlence |
 
@@ -71,7 +72,10 @@ bir süreçte çalışır, chat'e yazmaz (spam olmasın diye), sadece Claude'dan
 | `bot ekip köy burası [yarıçap]` | Köy merkezini senin olduğun yer yapar |
 | `bot ekip köy koru [yarıçap]` | Herkes (muhafız hariç) köy nöbetine geçer, köy bölgelere ayrılır |
 | `bot ekip gel` / `takip` / `dur` / `ver` | Toplu emirler |
-| `bot ekip işe dön` | Herkes varsayılan mesleğine döner |
+| `bot ekip işe dön` | Herkes varsayılan mesleğine döner, kilitler açılır |
+| `bot ekip şef` | Şefin son 5 kararını ve nedenlerini anlatır |
+| `bot ekip otomatik aç` / `kapat` | Şefin kendi kararlarını açar/kapatır (kapalıyken sadece emirlerinizi uygular) |
+| `bot ekip kaydet` / `geri yükle` | Kadroyu `ekip-durum.json`a yazar / aynı kadroyu geri getirir (dağıtınca da kayıt kalır) |
 
 **İsimle seslenme:** Şefe `bot ...` yerine `claude ...` diye de seslenebilirsin. Tek bir yardımcıya doğrudan:
 `claude_3 gel`, `claude_3 takip`, `claude_3 dur`, `claude_3 ver`, `claude_3 durum`, `claude_3 git` (ekipten çıkar),
@@ -80,19 +84,33 @@ bir süreçte çalışır, chat'e yazmaz (spam olmasın diye), sadece Claude'dan
 **Meslekler**
 
 - **Bekçi:** Köyün kendi bölgesinde devriye gezer. Bekçiler köyün etrafına saat kadranı gibi eşit dağıtılır.
-- **Oduncu:** Sürekli gerçek ağaçlardan odun keser. Çantası dolunca 32 blok içindeki sandığa/varile bırakır (madenci de öyle).
-- **Madenci:** Kazması yoksa önce yakındaki sandığa bakar, orada da yoksa odun toplayıp kendisi yapar, sonra taş kazmaya geçip maden kazar. Karanlıkta kömür ve çubuktan meşale yapıp diker.
+- **Oduncu:** Sürekli gerçek ağaçlardan odun keser. Her oduncu ve madenciye köyün dışında ayrı bir yönde çalışma bölgesi verilir, aynı ağaca saldırmazlar. Çantası dolunca depoya bırakır.
+- **Madenci:** Kazması yoksa önce depoya bakar, orada da yoksa odun toplayıp kendisi yapar, sonra taş kazmaya geçip maden kazar. Karanlıkta kömür ve çubuktan meşale yapıp diker.
 - **Çiftçi:** Köydeki tarlayı biçer ve yeniden eker.
 - **Muhafız:** Komutu veren oyuncuyu takip edip korur.
 - **Gezgin:** Etrafta dolaşır.
 
 **Şefin kendi verdiği kararlar**
 
-- Gece olunca oduncu, madenci, çiftçi ve gezginleri köy nöbetine çağırır, sabah işlerine geri yollar.
-- Bir bot zorlu bir mobla (ravager, vindicator, cadı, creeper...) savaşıyorsa ya da canı azalırsa en yakın boştaki bekçiyi yardıma yollar.
-- Ölen bot eşyalarını almaya gider ve işine döner. Çöken bot 15 sn sonra yeniden açılır (en fazla 5 kez).
-- Kazması ya da yemeği olmayan botu chat'te duyurur.
-- Botlar sunucuya 5 sn arayla girer (sunucu hızlı bağlantıları atabiliyor). En fazla 10 bot.
+Şef her 5 saniyede ekibin durumuna (can, açlık, konum, çantası, etrafındaki mob sayısı, ne yaptığı) bakar ve şunlara kendisi karar verir.
+Her kararı `bot ekip şef` ile sorabilirsin. Senin `ekip görev` ya da isimle verdiğin meslekler kilitlidir; şef onları kendi kafasına göre değiştirmez.
+
+- **Gece vardiyası:** Gece olunca oduncu, madenci, çiftçi ve gezginleri köy nöbetine çağırır, sabah işlerine geri yollar.
+- **Alarm:** İki bot aynı anda savaşıyorsa, etrafta 6'dan fazla düşman varsa, yağmacılar geldiyse ya da baskın barı çıktıysa herkesi (muhafız hariç) sıcak noktaya toplar. Şef kendisi de yaşa/gez modundaysa savunmaya katılır. 45 sn sakin geçince herkes yerine döner.
+- **Yardım:** Tek başına zorlu bir mobla (ravager, cadı, creeper...) savaşan ya da canı azalan bota en yakın boştaki bekçiyi yollar.
+- **Dinlenme ve nöbet devri:** Canı 8'in altına düşen botu depoya/eve/köy merkezine çeker. Yaralı bekçiyse onun bölgesine bir işçiyi geçici nöbetçi yapar. Can 16'ya gelince ikisi de eski işine döner.
+- **Paylaşım:** Aç olan bota yemeği olan en yakın arkadaşını yemek götürmeye yollar. Kazmasız madenciye yedek kazması olanı, yoksa oduncuyu kazma yapacak odunla yollar. Alan bot o sırada işini bırakıp yere atılanı toplar.
+- **İhtiyaca göre meslek** (dakikada bir, bot başına 5 dakikada bir en fazla):
+  - Köyde bekçi kalmadıysa birini bekçi yapar.
+  - Ekipte yemek azaldıysa birini çiftçi yapar.
+  - Odun bittiyse ve madenciler kazma yapamıyorsa birini oduncu yapar.
+  - 192'den fazla odun biriktiyse bir oduncuyu madene yollar.
+- **Takılma:** 3 dakika kıpırdamayan ve işi ilerlemeyen botu köye çağırır. Üçüncü seferde süreci yeniden başlatır.
+- **Uyku:** Bir oyuncu yatağa girince ekibi de yatırmaya çalışır ki gece atlanabilsin. Yatağı olmayan bot kalırsa sunucuda `/gamerule playersSleepingPercentage 50` gerekebilir.
+- **Sabah brifingi:** Her sabah dün toplananları ve günün kadrosunu söyler.
+- **Bakım:** Ölen bot eşyalarını almaya gider ve işine döner. Çöken bot 15 sn sonra yeniden açılır (en fazla 5 kez). Botlar sunucuya 5 sn arayla girer (sunucu hızlı bağlantıları atabiliyor). En fazla 10 bot.
+
+Geçici görevler öncelik sırasıyla üst üste biner (gece < alarm/nöbet devri < uyku < dinlenme). Hangisi biterse bot bir alttakine, en sonunda asıl mesleğine döner.
 
 ## İnsan gibi davranışlar
 
@@ -102,11 +120,11 @@ bir süreçte çalışır, chat'e yazmaz (spam olmasın diye), sadece Claude'dan
 - Vuruş aralığı hafif rastgeledir, kazarken ara sıra soluklanır.
 - Yay ve oku varsa mobla mesafeyi koruyup ok düşüşünü hesaba katarak uzaktan atar. Kalkanı varsa iskelet/yağmacı gibi okçulara yaklaşırken kalkanı kaldırır.
 - Daha iyi zırh ve kalkan bulunca kendisi giyer.
-- Acıkıp yemeği kalmayınca yakındaki sandıktan yemek alır.
+- Acıkıp yemeği kalmayınca depodan yemek alır.
 - Canı azsa ve yiyeceği yoksa ölmek yerine geri çekilir.
 - Ölünce eşyalarının kaldığı yere geri gider.
 - Sunucuya giren oyuncuyu karşılar, "naber", "teşekkürler" gibi mesajlara cevap verir.
-- Köyde demir golemle ve oyuncuların köpekleriyle kavga etmez.
+- Köyde demir golemle ve oyuncuların köpekleriyle kavga etmez. Atış hattında oyuncu, köylü, golem ya da evcil hayvan varsa ok atmaz.
 
 ## Fikir aldığımız kaynaklar
 

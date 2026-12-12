@@ -11,7 +11,7 @@ const config = { ...require('./config.json') }
 if (process.env.MC_HOST) config.host = process.env.MC_HOST
 if (process.env.MC_PORT) config.port = parseInt(process.env.MC_PORT)
 
-const { GoalNear, GoalFollow, GoalBlock, GoalInvert, GoalLookAtBlock } = goals
+const { GoalNear, GoalNearXZ, GoalFollow, GoalBlock, GoalInvert, GoalLookAtBlock } = goals
 
 const WORKER = !!(process.env.EKIP_NAME && process.send)
 const USERNAME = WORKER ? process.env.EKIP_NAME : config.username
@@ -164,6 +164,7 @@ function resetState () {
 }
 resetState()
 if (!S.home && config.home) S.home = new Vec3(config.home.x, config.home.y, config.home.z)
+if (!S.depot && config.depot) S.depot = new Vec3(config.depot.x, config.depot.y, config.depot.z)
 
 const lastSaid = {}
 const wait = (ms) => new Promise(r => setTimeout(r, ms))
@@ -246,6 +247,14 @@ function createBot () {
     bot.on('chat', (u, m) => setTimeout(safe(() => onChat(u, m)), rand(250, 900)))
     bot.on('messagestr', safe(onSystemMessage))
     bot.on('playerJoined', safe(onPlayerJoined))
+    // Şefe dünyadan haber: biri yattı mı, köye baskın mı geldi?
+    const isHuman = (e) => e && e.type === 'player' && e !== bot.entity && e.username && !e.username.startsWith(WORKER_PREFIX)
+    bot.on('entitySleep', safe((e) => { if (isHuman(e) && ekip) ekip.onHumanSleep(e.username, true) }))
+    bot.on('entityWake', safe((e) => { if (isHuman(e) && ekip) ekip.onHumanSleep(e.username, false) }))
+    const raidBar = (bar) => /raid|baskın|baskin/i.test(barTitle(bar))
+    bot.on('bossBarCreated', safe((bar) => { if (raidBar(bar) && ekip) ekip.onRaid(true) }))
+    bot.on('bossBarUpdated', safe((bar) => { if (raidBar(bar) && ekip) ekip.onRaid(true) }))
+    bot.on('bossBarDeleted', safe((bar) => { if (raidBar(bar) && ekip) ekip.onRaid(false) }))
   }
   bot.on('entityHurt', safe(onEntityHurt))
   bot.on('playerCollect', (collector) => { if (collector === bot.entity) setTimeout(safe(gearTick), 500) })
@@ -273,6 +282,28 @@ function createBot () {
     log('Bağlantı koptu:', reason, '- 10 sn sonra tekrar bağlanıyorum.')
     setTimeout(createBot, 10000 + (WORKER ? rand(0, 5000) : 0))
   })
+}
+
+function barTitle (bar) {
+  const t = bar && bar.title
+  if (!t) return ''
+  if (typeof t === 'string') return t
+  try { return (t.toString ? t.toString() : '') + ' ' + JSON.stringify(t.json || t) } catch (e) { return '' }
+}
+
+// Şef alarm verince kendisi de savunmaya katılır (yaşa/gez modundaysa), alarm bitince eski işine döner
+function leaderDefend (pos) {
+  if (pos && (S.mode === 'yasa' || S.mode === 'gez')) {
+    S.alarmPrev = S.mode
+    S.mode = 'devriye'
+    S.patrol = { center: v3(pos), radius: 14 }
+    resume()
+    bot.pathfinder.setGoal(new GoalNear(pos.x, pos.y, pos.z, 3))
+  } else if (!pos && S.alarmPrev) {
+    S.mode = S.alarmPrev
+    S.alarmPrev = null
+    resume()
+  }
 }
 
 // Hataların botu çökertmemesi için sarmalayıcı
@@ -389,7 +420,7 @@ function fightTick () {
   // Yayı varsa mesafeyi korur, yoksa yanına koşar
   const keep = bow && t.name !== 'creeper' ? 7 : 1.5
   if (bot.pathfinder.goal?.entity !== t || bot.pathfinder.goal?.rangeSq !== keep * keep) bot.pathfinder.setGoal(new GoalFollow(t, keep), true)
-  if (bow && d > 5 && d < 24 && !S.eating && Date.now() - (S.lastShot || 0) > 1600) { shootAt(t); return true }
+  if (bow && d > 5 && d < 24 && !S.eating && Date.now() - (S.lastShot || 0) > 1600 && clearShot(t)) { shootAt(t); return true }
   // Okçuya yaklaşırken kalkanı kaldır, vuracağı zaman indir
   const ranged = RANGED_MOBS.has(t.name) && bot.inventory.slots[45]?.name === 'shield'
   if (ranged && d > 3.5 && !S.shieldUp) { bot.activateItem(true); S.shieldUp = true }
@@ -410,6 +441,25 @@ function hasBowAndArrows () {
     bot.inventory.items().some(i => i.name === 'arrow' || i.name === 'spectral_arrow' || i.name === 'tipped_arrow')
 }
 
+// Atış hattında ya da hedefin yanında oyuncu, köylü, golem, evcil hayvan varsa ok atma.
+// (Golemi vurursak bize saldırır; köylüyü vurursak köy bizi sevmez.)
+const DONT_HIT = new Set(['villager', 'iron_golem', 'snow_golem', 'wolf', 'cat', 'wandering_trader', 'horse', 'donkey', 'parrot', 'allay'])
+function clearShot (t) {
+  const a = bot.entity.position.offset(0, 1.6, 0)
+  const b = t.position.offset(0, t.height * 0.6, 0)
+  const ab = b.minus(a)
+  const len2 = ab.dot(ab) || 1
+  for (const e of Object.values(bot.entities)) {
+    if (e === bot.entity || e === t) continue
+    if (!(e.type === 'player' || DONT_HIT.has(e.name))) continue
+    const p = e.position.offset(0, (e.height || 1.8) / 2, 0)
+    if (p.distanceTo(b) < 3) return false
+    const k = Math.max(0, Math.min(1, p.minus(a).dot(ab) / len2))
+    if (p.distanceTo(a.plus(ab.scaled(k))) < 1.8) return false
+  }
+  return true
+}
+
 // Yayı ger, hedefe ok düşüşünü hesaba katarak biraz yukarı nişan al, bırak
 async function shootAt (t) {
   S.shooting = true
@@ -426,6 +476,8 @@ async function shootAt (t) {
       await bot.lookAt(t.position.offset(0, t.height * 0.6 + d * d * 0.0016, 0), true)
       await wait(100)
     }
+    // Gerilirken biri araya girdiyse oku atmadan indir
+    if (!bot.entities[t.id] || !clearShot(t)) { bot.deactivateItem(); await equipWeapon(); return }
     bot.deactivateItem()
     log('Ok attım:', t.name)
   } catch (e) {
@@ -686,7 +738,7 @@ function sleepTick () {
   if (S.mode === 'devriye' || S.mode === 'koru') return // nöbetçi uyumaz
   if (!isNight() || Date.now() < S.nextSleepTry) return
   if (!String(bot.game.dimension).includes('overworld')) return // Nether'de yatak patlar!
-  const bed = bot.findBlock({ matching: b => bot.isABed(b), maxDistance: 24 })
+  const bed = bot.findBlock({ matching: b => bot.isABed(b), maxDistance: S.role === 'uyu' ? 48 : 24 })
   if (!bed) return
   S.nextSleepTry = Date.now() + 30000
   S.busy = true
@@ -704,6 +756,19 @@ function sleepTick () {
   })()
 }
 
+// Kısa bir yan işten (sandık, eşya toplama) sonra dönülecek mod: "bot dur" dendiyse durmaya devam etsin
+function modeToRestore () {
+  return S.mode === 'is' ? S.baseMode : S.mode
+}
+
+// Sadece kullanıcının "depo burası" dediği yerdeki sandık/variller kullanılır (arkadaşların özel sandığına dokunmaz)
+function depotChest () {
+  if (!S.depot) return null
+  const ids = ['chest', 'trapped_chest', 'barrel'].map(n => bot.registry.blocksByName[n]?.id).filter(x => x != null)
+  const list = bot.findBlocks({ matching: ids, point: S.depot, maxDistance: 6, count: 8 })
+  return list.length ? bot.blockAt(list[0]) : null
+}
+
 // ---------- Ölünce eşyaları geri alma ----------
 async function afterRespawn () {
   const dp = S.deathPos
@@ -715,6 +780,7 @@ async function afterRespawn () {
   say(`Eşyalarım ${Math.round(dp.x)} ${Math.round(dp.y)} ${Math.round(dp.z)} civarında kaldı, almaya gidiyorum.`)
   // "is" modunda bir iş olarak yapılır: beyin açık kalır, yolda creeper'dan kaçar, saldırana karşılık verir.
   // Yolda kavga ya da başka bir emir araya girerse bir daha denemez.
+  const prevMode = modeToRestore()
   const job = { kind: 'esya', done: 0 }
   S.job = job
   S.mode = 'is'
@@ -727,7 +793,7 @@ async function afterRespawn () {
   } finally {
     if (S.job === job) {
       S.job = null
-      S.mode = S.baseMode
+      S.mode = prevMode
       if (WORKER && S.role) applyRole(S.role, S.roleArgs)
       else resume()
     }
@@ -902,14 +968,13 @@ async function maybePlaceTorch () {
   if (placed) { lastTorch = placed.position.clone(); log('Meşale diktim.') }
 }
 
-// Yakındaki sandık/varilden işine yarayan eşyayı alır (aç işçi yemek, kazmasız madenci kazma)
+// Depodaki sandık/varilden işine yarayan eşyayı alır (aç işçi yemek, kazmasız madenci kazma)
 async function withdrawFromChest (pred, max = 64) {
-  const ids = ['chest', 'trapped_chest', 'barrel'].map(n => bot.registry.blocksByName[n]?.id).filter(x => x != null)
-  const block = bot.findBlock({ matching: ids, maxDistance: 32 })
-  if (!block) return 0
+  if (S.job) return 0 // başka iş varken bölme
+  const block = depotChest()
+  if (!block || block.position.distanceTo(bot.entity.position) > 96) return 0
+  const prevMode = modeToRestore()
   const job = { kind: 'depodan', done: 0 }
-  const prevJob = S.job
-  if (prevJob) return 0 // başka iş varken bölme
   S.job = job
   S.mode = 'is'
   let container = null
@@ -930,7 +995,7 @@ async function withdrawFromChest (pred, max = 64) {
     return 0
   } finally {
     try { container && container.close() } catch (e) {}
-    if (S.job === job) { S.job = null; S.mode = S.baseMode; resume() }
+    if (S.job === job) { S.job = null; S.mode = prevMode; resume() }
   }
 }
 
@@ -1102,6 +1167,7 @@ async function plantAt (farmlandPos, seedName) {
 // Şef bir meslek verir; işçi o mesleği ölse bile sürdürür.
 function stopRole () {
   if (S.roleTimer) { clearInterval(S.roleTimer); S.roleTimer = null }
+  if (S.pauseTimer) { clearTimeout(S.pauseTimer); S.pauseTimer = null }
   S.job = null
   S.target = null
 }
@@ -1135,6 +1201,19 @@ function applyRole (role, args = {}) {
       S.mode = S.baseMode = 'takip'
       S.owner = args.owner
       break
+    case 'dinlen': // yaralı: güvenli yere gidip canı dolana kadar bekler (saldırana yine karşılık verir)
+      S.mode = S.baseMode = 'dur'
+      if (center) {
+        bot.pathfinder.setMovements(safeMoves)
+        bot.pathfinder.setGoal(new GoalNear(center.x, center.y, center.z, 2))
+      }
+      return
+    case 'uyu': // insanlar geceyi atlayabilsin diye yatak bulup yatar
+      S.mode = S.baseMode = 'dur'
+      S.nextSleepTry = 0
+      bot.pathfinder.setGoal(null)
+      setTimeout(safe(sleepTick), 500)
+      return
     case 'dur':
       S.mode = S.baseMode = 'dur'
       bot.pathfinder.setGoal(null)
@@ -1146,32 +1225,33 @@ function applyRole (role, args = {}) {
   resume()
 }
 
-// Envanter dolunca en yakın sandığa/varile (32 blok) alet, zırh ve yemek dışındakileri bırakır
+// Envanter dolunca depodaki sandığa/varile alet, zırh ve yemek dışındakileri bırakır
 async function depositToChest () {
-  const ids = ['chest', 'trapped_chest', 'barrel'].map(n => bot.registry.blocksByName[n]?.id).filter(x => x != null)
-  const block = bot.findBlock({ matching: ids, maxDistance: 32 })
-  if (!block) return false
+  const block = depotChest()
+  if (!block || block.position.distanceTo(bot.entity.position) > 128) return false
+  const prevMode = modeToRestore()
   const job = { kind: 'depo', done: 0 }
   S.job = job
   S.mode = 'is'
   let container = null
   try {
     bot.pathfinder.setMovements(safeMoves)
-    await gotoTimeout(new GoalLookAtBlock(block.position, bot.world), 30000)
+    await gotoTimeout(new GoalLookAtBlock(block.position, bot.world), 60000)
     if (S.job !== job) return false
     container = await bot.openContainer(block)
     for (const it of bot.inventory.items().filter(i => !isKeepItem(i))) {
       try { await container.deposit(it.type, null, it.count); job.done += it.count } catch (e) { break } // sandık doldu
       await wait(rand(80, 200))
     }
-    log(`Sandığa ${job.done} eşya bıraktım.`)
+    log(`Depoya ${job.done} eşya bıraktım.`)
+    report('deposited', { count: job.done })
     return job.done > 0
   } catch (e) {
-    log('Sandığa bırakamadım:', e.message)
+    log('Depoya bırakamadım:', e.message)
     return false
   } finally {
     try { container && container.close() } catch (e) {}
-    if (S.job === job) { S.job = null; S.mode = S.baseMode }
+    if (S.job === job) { S.job = null; S.mode = prevMode }
   }
 }
 
@@ -1183,13 +1263,20 @@ async function workLoopTick () {
     if (bot.inventory.emptySlotCount() < 6) {
       if (!(await depositToChest())) { report('full'); await wait(60000); return }
     }
+    // Şef her oduncuya/madenciye ayrı bir çalışma bölgesi verir; oraya uzaksa önce oraya yürür
+    const zone = S.roleArgs.zone
+    if (zone && Math.hypot(bot.entity.position.x - zone.x, bot.entity.position.z - zone.z) > 40) {
+      bot.pathfinder.setMovements(safeMoves)
+      await gotoTimeout(new GoalNearXZ(zone.x, zone.z, 6), 90000).catch(() => {})
+      return
+    }
     if (S.role === 'oduncu') {
       const done = await runJob('odun', logNames(), S.roleArgs.count || 16, 'odun', true)
       if (!done) await wait(30000) // yakında ağaç yok, gezinip tekrar bakar
     } else if (S.role === 'madenci') {
-      // Kazma yoksa önce odun toplayıp kendisi yapar
+      // Kazma yoksa önce depoya bakar, yoksa odun toplayıp kendisi yapar
       if (!bot.inventory.items().some(i => i.name.endsWith('_pickaxe'))) {
-        await withdrawFromChest(n => n.endsWith('_pickaxe'), 1) // depoda kazma varsa al
+        await withdrawFromChest(n => n.endsWith('_pickaxe'), 1)
         await gearTick()
       }
       if (!(await ensurePickaxe(true))) {
@@ -1209,7 +1296,7 @@ async function workLoopTick () {
   } finally { workLoopRunning = false }
 }
 
-// Şefin raporu için önemli eşyaların özeti (odun, taş, maden, ekin)
+// Şefin raporu ve kararları için önemli eşyaların özeti
 const LOOT_GROUPS = {
   odun: n => n.endsWith('_log'),
   taş: n => n === 'cobblestone' || n === 'cobbled_deepslate',
@@ -1218,7 +1305,9 @@ const LOOT_GROUPS = {
   bakır: n => n === 'raw_copper',
   altın: n => n === 'raw_gold' || n === 'gold_ingot',
   elmas: n => n === 'diamond',
-  ekin: n => ['wheat', 'carrot', 'potato', 'beetroot'].includes(n)
+  ekin: n => ['wheat', 'carrot', 'potato', 'beetroot'].includes(n),
+  yemek: n => !!bot.registry.foodsByName[n] && !BAD_FOOD.has(n),
+  kazma: n => n.endsWith('_pickaxe')
 }
 function lootSummary () {
   const out = {}
@@ -1232,6 +1321,7 @@ function lootSummary () {
 function statusTick () {
   if (!bot.entity) return
   const p = bot.entity.position
+  const hostiles = Object.values(bot.entities).filter(e => isHostile(e) && dist(e) < 16).length
   report('status', {
     role: S.role,
     mode: S.mode,
@@ -1239,11 +1329,59 @@ function statusTick () {
     food: bot.food,
     pos: { x: Math.round(p.x), y: Math.round(p.y), z: Math.round(p.z) },
     fighting: S.target?.name || null,
+    hostiles,
     job: S.job ? { kind: S.job.kind, done: S.job.done, count: S.job.count } : null,
     sleeping: bot.isSleeping,
-    items: bot.inventory.items().length,
+    free: bot.inventory.emptySlotCount(),
     inv: lootSummary()
   })
+}
+
+// Başka bir ekip arkadaşına eşya götürüp atar (aç olana yemek, kazmasız madenciye kazma/odun)
+const SHARE_PRED = {
+  yemek: n => !!bot.registry.foodsByName[n] && !BAD_FOOD.has(n),
+  kazma: n => n.endsWith('_pickaxe'),
+  odun: n => n.endsWith('_log')
+}
+async function shareItems (to, what, count) {
+  const target = bot.players[to]?.entity
+  const pred = SHARE_PRED[what]
+  if (!target || !pred) return report('sharefail', { to, what })
+  let items = bot.inventory.items().filter(i => pred(i.name))
+  if (what === 'kazma') items = items.sort((a, b) => a.type - b.type).slice(0, 1) // kendine en iyisini sakla
+  if (!items.length) return report('sharefail', { to, what })
+  S.busy = true
+  try {
+    bot.pathfinder.setMovements(safeMoves)
+    await gotoTimeout(new GoalFollow(target, 2), 25000)
+    await bot.lookAt(target.position.offset(0, target.height, 0), true)
+    let left = count
+    for (const it of items) {
+      if (left <= 0) break
+      const n = Math.min(left, it.count)
+      await bot.toss(it.type, null, n)
+      left -= n
+      await wait(rand(100, 250))
+    }
+    S.noPickupUntil = Date.now() + 20000
+    report('shared', { to, what, count: count - left })
+  } catch (e) {
+    report('sharefail', { to, what })
+  } finally {
+    S.busy = false
+    resume()
+  }
+}
+
+// Biri bize eşya getirecek: işi kısa süre bırak, olduğun yerde dur ve yere atılanı topla
+function pauseForPickup (ms) {
+  const role = S.role
+  const args = S.roleArgs
+  stopRole()
+  S.mode = 'dur'
+  S.noPickupUntil = 0
+  bot.pathfinder.setGoal(null)
+  S.pauseTimer = setTimeout(() => { S.pauseTimer = null; if (S.role === role) applyRole(role, args) }, ms || 25000)
 }
 
 // Şeften gelen emirler
@@ -1256,23 +1394,26 @@ function onOrder (msg) {
     setTimeout(() => process.exit(0), 1500)
     return
   }
+  if (msg.type === 'depot') { S.depot = msg.pos ? v3(msg.pos) : null; return }
   if (!bot || !bot.entity) { if (msg.type === 'role') { S.role = msg.role; S.roleArgs = msg.args || {} } return }
   if (msg.type === 'role') return applyRole(msg.role, msg.args || {})
   if (msg.type === 'goto') {
     // Geçici görev: bir noktaya git, orada kısa süre devriye at, sonra mesleğine dön
     const p = v3(msg.pos)
+    const role = S.role
+    const args = S.roleArgs
     stopRole()
     S.mode = 'devriye'
     S.patrol = { center: p, radius: msg.radius || 8 }
     bot.pathfinder.setMovements(safeMoves)
     bot.pathfinder.setGoal(new GoalNear(p.x, p.y, p.z, 2))
     S.moveStarted = Date.now()
-    const role = S.role
-    const args = S.roleArgs
-    setTimeout(() => { if (S.role === role && S.patrol?.center === p) applyRole(role, args) }, msg.ms || 45000)
+    S.pauseTimer = setTimeout(() => { S.pauseTimer = null; if (S.role === role && S.patrol?.center === p) applyRole(role, args) }, msg.ms || 45000)
     return
   }
   if (msg.type === 'give') return giveItems(msg.to, !!msg.all)
+  if (msg.type === 'share') return shareItems(msg.to, msg.what, msg.count || 4)
+  if (msg.type === 'receive') return pauseForPickup(msg.ms)
 }
 
 // Sunucuya bağlanmadan önce de çalışan emirler (ping/rol kaydı)
@@ -1321,7 +1462,7 @@ function onChat (username, message) {
     say('Hareket: bot gel | takip | gez | yaşa | dur | nerdesin | zıpla', true)
     say('Koruma: bot koru (seni korur) | bot burayı koru [yarıçap] (devriye)', true)
     say('İş: bot odun kes [sayı] | bot demir bul [sayı] | bot kazma yap | bot tarla [yarıçap]', true)
-    say('Ev: bot ev burası | bot eve git. Diğer: bot ver | hepsini ver | envanter | saat | hava | espri', true)
+    say('Ev: bot ev burası | bot eve git | bot depo burası (ortak sandık). Diğer: bot ver | hepsini ver | envanter | saat | hava | espri', true)
     say('Ekip: bot ekip kur [5-10] | ekip ekle [sayı] [meslek] | ekip durum | ekip köy koru [yarıçap] | ekip yardım', true)
   } else if (cmd === 'gel') {
     if (!player) return say('Seni göremiyorum, çok uzaktasın.')
@@ -1374,6 +1515,12 @@ function onChat (username, message) {
     S.home = (player || bot.entity).position.floored()
     say(`Tamam, evim artık burası (${S.home.x} ${S.home.y} ${S.home.z}). Akşamları buraya dönerim.`)
     if (ekip) ekip.setHome(S.home)
+  } else if (cmd === 'depo burası' || cmd === 'depo burasi') {
+    S.depot = (player || bot.entity).position.floored()
+    const ch = depotChest()
+    say(ch ? `Tamam, depo burası (${S.depot.x} ${S.depot.y} ${S.depot.z}). Ekip fazlalıkları buraya bırakacak, yemeği buradan alacak.`
+      : 'Depo burası olsun ama 6 blok içinde sandık ya da varil göremiyorum. Bir sandık koyar mısın?')
+    if (ekip) ekip.setDepot(S.depot)
   } else if (cmd === 'eve git' || cmd === 'eve dön' || cmd === 'eve don') {
     if (!S.home) return say('Evim yok ki! Önce "bot ev burası" de.')
     stopJob()
@@ -1471,7 +1618,9 @@ if (WORKER) {
       config,
       prefix: WORKER_PREFIX,
       getBot: () => bot,
-      getHome: () => S.home
+      getHome: () => S.home,
+      getDepot: () => S.depot,
+      onAlarm: (pos) => { try { if (bot && bot.entity) leaderDefend(pos) } catch (e) { log('Savunma hatası:', e.message) } }
     })
   } catch (e) { log('Ekip yüklenemedi:', e.message) }
 }
