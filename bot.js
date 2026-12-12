@@ -6,10 +6,26 @@
 const mineflayer = require('mineflayer')
 const { pathfinder, Movements, goals } = require('mineflayer-pathfinder')
 const { Vec3 } = require('vec3')
-const config = { ...require('./config.json') }
+const fs = require('fs')
+const path = require('path')
+
+// Sunucu adresi repoda tutulmaz: ilk çalıştırmada config.example.json'dan config.json oluşturulur,
+// kullanıcı kendi sunucu IP'sini oraya yazar (config.json .gitignore'da).
+const CONFIG_PATH = path.join(__dirname, 'config.json')
+if (!fs.existsSync(CONFIG_PATH)) {
+  fs.copyFileSync(path.join(__dirname, 'config.example.json'), CONFIG_PATH)
+  console.log(`config.json oluşturuldu: ${CONFIG_PATH}`)
+  console.log('İçindeki "host" alanına sunucunun IP adresini yazıp tekrar "npm start" de.')
+  if (!process.env.MC_HOST) process.exit(1)
+}
+const config = JSON.parse(fs.readFileSync(CONFIG_PATH, 'utf8'))
 // Test ya da başka sunucu için config'i ezmeden: MC_HOST=localhost MC_PORT=25565 npm start
 if (process.env.MC_HOST) config.host = process.env.MC_HOST
 if (process.env.MC_PORT) config.port = parseInt(process.env.MC_PORT)
+if (!config.host || config.host === 'SUNUCU_IP') {
+  console.log(`Sunucu adresi girilmemiş. ${CONFIG_PATH} dosyasındaki "host" alanına sunucunun IP adresini yaz.`)
+  process.exit(1)
+}
 
 const { GoalNear, GoalNearXZ, GoalFollow, GoalBlock, GoalInvert, GoalLookAtBlock } = goals
 

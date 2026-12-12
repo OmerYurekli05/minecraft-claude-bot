@@ -13,17 +13,19 @@ odun/maden toplar, tarım yapar ve **1-10 yardımcı botluk bir ekibi orkestra �
 npm install
 ```
 
-`config.json` içinde sunucu adresini ve botun adını ayarla:
+İlk `npm start` dediğinde ana klasörde `config.json` kendiliğinden oluşur (`config.example.json`'ın kopyası). İçindeki `host` alanına sunucunun IP adresini yaz, sonra tekrar `npm start` de:
 
 ```json
 {
-  "host": "sunucu-ip",
+  "host": "SUNUCU_IP",
   "port": 25565,
   "username": "Claude",
   "version": "1.21.10",
   "wanderRadius": 20
 }
 ```
+
+`config.json` git'e girmez (`.gitignore`'da), yani sunucu adresin repoda görünmez.
 
 İstersen `"home": { "x": 0, "y": 64, "z": 0 }` ve `"depot": { ... }` ekleyerek evini ve deposunu baştan verebilirsin.
 
