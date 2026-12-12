@@ -637,19 +637,46 @@ function modeTick (owner) {
   }
   if (moving && now - S.moveStarted > 20000) bot.pathfinder.setGoal(null) // takıldı
   if (!moving && now > S.nextWander) {
-    let center = bot.entity.position
-    let r = config.wanderRadius
-    if (S.mode === 'devriye' && S.patrol) { center = S.patrol.center; r = S.patrol.radius }
-    else if (S.mode === 'yasa' && S.home && bot.entity.position.distanceTo(S.home) < 64) { center = S.home; r = config.wanderRadius }
-    const x = Math.floor(center.x + (Math.random() * 2 - 1) * r)
-    const z = Math.floor(center.z + (Math.random() * 2 - 1) * r)
-    bot.pathfinder.setGoal(new GoalNear(x, center.y, z, 2))
-    S.moveStarted = now
-    // Bazen hemen yürür, bazen uzun uzun etrafa bakar
-    // Yardımcılar daha seyrek yer değiştirir (her yürüyüş yeni bir yol hesabı demek)
-    S.nextWander = now + (Math.random() < 0.25 ? rand(12000, 25000) : rand(3000, 9000)) * (WORKER ? 1.8 : 1)
+    if (S.mode === 'devriye' && S.patrol) {
+      patrolStep(now)
+    } else {
+      let center = bot.entity.position
+      let r = config.wanderRadius
+      if (S.mode === 'yasa' && S.home && bot.entity.position.distanceTo(S.home) < 64) { center = S.home; r = config.wanderRadius }
+      const x = Math.floor(center.x + (Math.random() * 2 - 1) * r)
+      const z = Math.floor(center.z + (Math.random() * 2 - 1) * r)
+      bot.pathfinder.setGoal(new GoalNear(x, center.y, z, 2))
+      S.moveStarted = now
+      // Bazen hemen yürür, bazen uzun uzun etrafa bakar
+      S.nextWander = now + (Math.random() < 0.25 ? rand(12000, 25000) : rand(3000, 9000))
+    }
   }
   if (!moving) idleTick()
+}
+
+// Devriye: bölgenin çevresinde 8 noktalı bir tur atar, noktalarda kısa durup etrafa bakar.
+// Arada bölgedeki bir oyuncunun yanına gidip onu da kollar.
+function patrolStep (now) {
+  const c = S.patrol.center
+  const r = S.patrol.radius
+  const human = bot.nearestEntity(e => e.type === 'player' && e.username && !e.username.startsWith(WORKER_PREFIX) &&
+    Math.hypot(e.position.x - c.x, e.position.z - c.z) < r + 8)
+  if (human && Math.random() < 0.2) {
+    bot.pathfinder.setGoal(new GoalNear(human.position.x, human.position.y, human.position.z, 3))
+    S.moveStarted = now
+    S.nextWander = now + rand(4000, 8000)
+    return
+  }
+  if (S.patrolIdx == null) S.patrolIdx = Math.floor(Math.random() * 8)
+  S.patrolIdx = (S.patrolIdx + 1) % 8
+  const a = (Math.PI * 2 * S.patrolIdx) / 8
+  const ring = Math.max(3, r * 0.75)
+  const x = Math.floor(c.x + Math.cos(a) * ring)
+  const z = Math.floor(c.z + Math.sin(a) * ring)
+  bot.pathfinder.setMovements(safeMoves)
+  bot.pathfinder.setGoal(new GoalNearXZ(x, z, 2))
+  S.moveStarted = now
+  S.nextWander = now + rand(1500, 4000) // noktada kısa bir duruş
 }
 
 // Dururken insan gibi kıpırdan: oyunculara/hayvanlara bak, etrafı süz, arada zıpla ya da eğil
@@ -1346,6 +1373,7 @@ function stopRole () {
   if (S.pauseTimer) { clearTimeout(S.pauseTimer); S.pauseTimer = null }
   S.job = null
   S.target = null
+  S.noPickGuard = false // yeni meslekte kazma durumu yeniden değerlendirilsin
 }
 
 function applyRole (role, args = {}) {
@@ -1435,6 +1463,20 @@ async function depositToChest () {
   }
 }
 
+// Kazması olmayan madenci: köy merkezinde devriye gezer (bekçi gibi), yere atılan kazmayı toplar.
+// workLoopTick her 5 sn'de kazma geldi mi diye bakar; gelince madene döner.
+function guardUntilPickaxe () {
+  if (S.noPickGuard) return
+  S.noPickGuard = true
+  report('needtool', { block: 'pickaxe', guarding: true })
+  const v = S.village
+  const center = v && v.center ? v3(v.center) : bot.entity.position.clone()
+  S.mode = 'devriye'
+  S.patrol = { center, radius: Math.max(10, Math.min(20, (v && v.radius) || 14)) }
+  S.noPickupUntil = 0
+  resume()
+}
+
 let workLoopRunning = false
 async function workLoopTick () {
   if (workLoopRunning || S.job || S.busy || S.target || bot.isSleeping || !bot.entity) return
@@ -1442,6 +1484,26 @@ async function workLoopTick () {
   try {
     if (bot.inventory.emptySlotCount() < 6) {
       if (!(await depositToChest())) { report('full'); await wait(60000); return }
+    }
+    // Kazmasız madenci boş durmasın: kazma gelene kadar köyde nöbet tutar
+    if (S.role === 'madenci') {
+      const hasPick = () => bot.inventory.items().some(i => i.name.endsWith('_pickaxe'))
+      if (!hasPick()) {
+        await withdrawFromChest(n => n.endsWith('_pickaxe'), 1) // sandık kapalıysa hiçbir şey yapmaz
+        await gearTick()
+      }
+      if (!hasPick() && countItems(n => n.endsWith('_log') || n.endsWith('_planks')) > 0) await ensurePickaxe(true)
+      if (!hasPick() && ALLOW_WOOD) {
+        await runJob('odun', logNames(), 3, 'odun', true)
+        await ensurePickaxe()
+      }
+      if (!hasPick()) { guardUntilPickaxe(); return }
+      if (S.noPickGuard) {
+        S.noPickGuard = false
+        S.mode = S.baseMode = 'gez'
+        report('gottool')
+        resume()
+      }
     }
     // Şef her oduncuya/madenciye ayrı bir çalışma bölgesi verir; oraya uzaksa önce oraya yürür
     const zone = S.roleArgs.zone
@@ -1455,15 +1517,8 @@ async function workLoopTick () {
       const done = await runJob('odun', logNames(), S.roleArgs.count || 16, 'odun', true)
       if (!done) await wait(30000) // yakında ağaç yok, gezinip tekrar bakar
     } else if (S.role === 'madenci') {
-      // Kazma yoksa önce depoya bakar, yoksa odun toplayıp kendisi yapar
-      if (!bot.inventory.items().some(i => i.name.endsWith('_pickaxe'))) {
-        await withdrawFromChest(n => n.endsWith('_pickaxe'), 1)
-        await gearTick()
-      }
-      if (!(await ensurePickaxe(true))) {
-        await runJob('odun', logNames(), 3, 'odun', true)
-        if (!(await ensurePickaxe())) { report('needtool', { block: 'pickaxe' }); await wait(30000); return }
-      }
+      // (kazma kontrolü yukarıda; buraya kazmayla gelinir) tahta kazmayı taş kazmaya yükseltmeyi dene
+      await ensurePickaxe(true)
       const pickName = bot.inventory.items().find(i => i.name.endsWith('_pickaxe'))?.name
       if (pickName === 'wooden_pickaxe' && countItems(n => n === 'cobblestone') < 3) {
         await runJob('maden', ['stone'], 3, 'taş', true)

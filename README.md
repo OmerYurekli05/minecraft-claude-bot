@@ -31,7 +31,6 @@ Her bot dünyayı kendi belleğine ayrı yüklediği için botlar bilgisayarı y
 - **Görüş mesafesi kısa:** Yardımcılar sunucudan 3 chunk (madenci 4), Claude 6 chunk ister. Varsayılan 12 chunk'tır. `config.json`'a `"gorusMesafesi": 8` gibi bir değer yazarak hepsini değiştirebilirsin.
 - **Düşünme sıklığı:** Yardımcılar saniyede 2 kez düşünür, Claude 4 kez.
 - **Yol hesabı:** Tek seferde kısa sürer, uzun yolda işlemci tepe yapmaz.
-- **Gezinme:** Yardımcılar daha seyrek yer değiştirir.
 
 Bot sayısını azaltmak da işe yarar (`bot ekip çıkar claude_5`).
 
@@ -106,9 +105,9 @@ bir süreçte çalışır, chat'e yazmaz (spam olmasın diye), sadece Claude'dan
 
 **Meslekler**
 
-- **Bekçi:** Köyün kendi bölgesinde devriye gezer. Bekçiler köyün etrafına saat kadranı gibi eşit dağıtılır.
+- **Bekçi:** Köyün kendi bölgesinde 8 noktalı bir tur atar, noktalarda durup etrafa bakar, arada bölgedeki oyuncuların yanına gidip onları kollar. Bekçiler köyün etrafına saat kadranı gibi eşit dağıtılır.
 - **Oduncu:** Sürekli gerçek ağaçlardan odun keser. Her oduncu ve madenciye köyün dışında ayrı bir yönde çalışma bölgesi verilir, aynı ağaca saldırmazlar. Çantası dolunca depoya bırakır.
-- **Madenci:** Kazması yoksa önce depoya bakar, orada da yoksa odun toplayıp kendisi yapar, sonra taş kazmaya geçip maden kazar. Karanlıkta kömür ve çubuktan meşale yapıp diker.
+- **Madenci:** Kazması yoksa (sandık ve odun açıksa depodan alır ya da kendisi yapar; kapalıysa) "kazma atarsanız madene inerim" der ve kazma gelene kadar köyde nöbet tutar. Kazmayı alınca madene iner, sonra taş kazmaya geçip maden kazar. Karanlıkta kömür ve çubuktan meşale yapıp diker.
 - **Çiftçi:** Köydeki tarlayı biçer ve yeniden eker.
 - **Muhafız:** Komutu veren oyuncuyu takip edip korur.
 - **Gezgin:** Etrafta dolaşır.

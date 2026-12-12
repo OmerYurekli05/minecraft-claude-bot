@@ -323,7 +323,15 @@ function createEkip ({ say, log, config, prefix, getBot, getHome, getDepot, onAl
         break
       case 'needtool':
         m.needToolAt = Date.now()
-        if (!supplyTool(m)) announce('tool_' + m.name, `${m.name} kazma istiyor. Biri kazma atabilir ya da depoya koyabilir mi?`, 10 * 60000)
+        if (!supplyTool(m)) {
+          announce('tool_' + m.name, msg.guarding
+            ? `${m.name}'in kazması yok. Kazma atarsanız madene iner, o zamana kadar köyde nöbet tutuyor.`
+            : `${m.name} kazma istiyor. Biri kazma atabilir${ALLOW_CHEST ? ' ya da depoya koyabilir' : ''} mi?`, 10 * 60000)
+        }
+        break
+      case 'gottool':
+        m.needToolAt = null
+        decide(`${m.name} kazmayı aldı, madene iniyor.`, 'gottool_' + m.name, 5 * 60000)
         break
       case 'full':
         announce('full_' + m.name, !ALLOW_CHEST
