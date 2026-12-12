@@ -197,7 +197,11 @@ function createEkip ({ say, log, config, prefix, getBot, getHome }) {
       case 'hungry':
         announce('hungry_' + m.name, `${m.name} çok aç, ona biraz yemek atın.`, 10 * 60000)
         break
-      case 'jobdone': log(`${m.name} işini bitirdi: ${msg.kind} ${msg.done}/${msg.count}`); break
+      case 'jobdone':
+        m.totals = m.totals || {}
+        m.totals[msg.kind] = (m.totals[msg.kind] || 0) + (msg.done || 0)
+        log(`${m.name} işini bitirdi: ${msg.kind} ${msg.done}/${msg.count}`)
+        break
       case 'say': log(`${m.name} diyor ki:`, msg.text); break
       case 'pong': m.online = true; break
     }
@@ -304,7 +308,7 @@ function createEkip ({ say, log, config, prefix, getBot, getHome }) {
     const here = player ? pos3(player.position) : pos3(getBot()?.entity?.position)
 
     if (sub === 'yardım' || sub === 'yardim') {
-      say('Ekip: kur [1-10] | ekle [sayı] [meslek] | çıkar [isim|meslek|hepsi] | dağıt | durum', true)
+      say('Ekip: kur [1-10] | ekle [sayı] [meslek] | çıkar [isim|meslek|hepsi] | dağıt | durum | rapor', true)
       say('Görev: ekip görev [isim|meslek|hepsi] [meslek] (bekçi, oduncu, madenci, çiftçi, muhafız, gezgin)', true)
       say('Köy: ekip köy burası [yarıçap] | ekip köy koru [yarıçap] (herkes nöbete)', true)
       say('Toplu: ekip gel | takip | dur | ver | işe dön', true)
@@ -370,6 +374,23 @@ function createEkip ({ say, log, config, prefix, getBot, getHome }) {
       const lines = [...members.values()].map(statusLine)
       for (let i = 0; i < lines.length; i += 2) say(lines.slice(i, i + 2).join(' | '), true)
       if (village) say(`Köy: ${village.center.x} ${village.center.z} (${village.radius} blok)${nightShift ? ', gece nöbeti var' : ''}`, true)
+      return
+    }
+
+    if (sub === 'rapor' || sub === 'özet' || sub === 'ozet') {
+      if (!members.size) return say('Ekip yok.')
+      const inv = {}
+      const totals = {}
+      for (const m of members.values()) {
+        for (const [k, v] of Object.entries(m.status?.inv || {})) inv[k] = (inv[k] || 0) + v
+        for (const [k, v] of Object.entries(m.totals || {})) totals[k] = (totals[k] || 0) + v
+      }
+      const fmt = (o) => Object.entries(o).map(([k, v]) => `${v} ${k}`).join(', ') || 'henüz bir şey yok'
+      say(`Ekibin çantalarında: ${fmt(inv)}`, true)
+      say(`Şimdiye kadar kırılan: ${fmt(totals)}`, true)
+      const counts = {}
+      for (const m of members.values()) counts[roleText(m.role)] = (counts[roleText(m.role)] || 0) + 1
+      say(`Kadro: ${fmt(counts)}${nightShift ? ' (gece nöbeti)' : ''}`, true)
       return
     }
 

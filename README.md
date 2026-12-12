@@ -66,6 +66,7 @@ bir süreçte çalışır, chat'e yazmaz (spam olmasın diye), sadece Claude'dan
 | `bot ekip çıkar [isim\|meslek\|hepsi]` | Bot(lar)ı ekipten çıkarır |
 | `bot ekip dağıt` | Bütün ekibi kapatır |
 | `bot ekip durum` | Herkesin mesleği, canı, açlığı, ne yaptığı |
+| `bot ekip rapor` | Ekibin çantalarındaki odun/taş/maden/ekin toplamı, şimdiye kadar kırılanlar ve kadro |
 | `bot ekip görev [kim] [meslek] [maden]` | Meslek değiştirir (`bot ekip görev claude_2 madenci demir`, `bot ekip görev oduncu bekçi`) |
 | `bot ekip köy burası [yarıçap]` | Köy merkezini senin olduğun yer yapar |
 | `bot ekip köy koru [yarıçap]` | Herkes (muhafız hariç) köy nöbetine geçer, köy bölgelere ayrılır |
@@ -76,7 +77,7 @@ bir süreçte çalışır, chat'e yazmaz (spam olmasın diye), sadece Claude'dan
 
 - **Bekçi:** Köyün kendi bölgesinde devriye gezer. Bekçiler köyün etrafına saat kadranı gibi eşit dağıtılır.
 - **Oduncu:** Sürekli gerçek ağaçlardan odun keser. Çantası dolunca 32 blok içindeki sandığa/varile bırakır (madenci de öyle).
-- **Madenci:** Kazması yoksa önce odun toplayıp kendisi yapar, sonra taş kazmaya geçip maden kazar.
+- **Madenci:** Kazması yoksa önce yakındaki sandığa bakar, orada da yoksa odun toplayıp kendisi yapar, sonra taş kazmaya geçip maden kazar. Karanlıkta kömür ve çubuktan meşale yapıp diker.
 - **Çiftçi:** Köydeki tarlayı biçer ve yeniden eker.
 - **Muhafız:** Komutu veren oyuncuyu takip edip korur.
 - **Gezgin:** Etrafta dolaşır.
@@ -96,6 +97,7 @@ bir süreçte çalışır, chat'e yazmaz (spam olmasın diye), sadece Claude'dan
 - Dururken etrafına bakınır, yakındaki oyunculara ve hayvanlara döner, arada zıplar ya da eğilip selam verir. Bakış dönüşleri yumuşaktır.
 - Vuruş aralığı hafif rastgeledir, kazarken ara sıra soluklanır.
 - Daha iyi zırh ve kalkan bulunca kendisi giyer.
+- Acıkıp yemeği kalmayınca yakındaki sandıktan yemek alır.
 - Canı azsa ve yiyeceği yoksa ölmek yerine geri çekilir.
 - Ölünce eşyalarının kaldığı yere geri gider.
 - Sunucuya giren oyuncuyu karşılar, "naber", "teşekkürler" gibi mesajlara cevap verir.
@@ -113,8 +115,7 @@ Yeni bağımlılık eklemedik; aşağıdaki eklentilerin fikirleri kodun içinde
 
 ## Daha sonra eklenebilecekler
 
-- Sandıktan eşya alma (ortak depodan yemek ve alet)
 - Ok/yay ile uzaktan savaş, kalkanla blok
 - Köylülerle ticaret
-- Meşale dikme (madende ve köyde mob doğmasın diye)
+- Köyde gece meşale dikme
 - Basit ev ya da duvar inşası

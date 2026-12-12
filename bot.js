@@ -580,6 +580,12 @@ function eatTick () {
     .filter(i => foods[i.name] && !BAD_FOOD.has(i.name))
     .sort((a, b) => foods[b.name].foodPoints - foods[a.name].foodPoints)[0]
   if (!food) {
+    // Önce yakındaki sandığa bak (5 dakikada bir)
+    if (bot.food <= 12 && !S.job && !S.target && S.mode !== 'takip' && S.mode !== 'koru' && Date.now() > (S.nextChestFood || 0)) {
+      S.nextChestFood = Date.now() + 5 * 60000
+      withdrawFromChest(n => foods[n] && !BAD_FOOD.has(n), 16).catch(() => {})
+      return
+    }
     if (bot.food <= 6) {
       sayOnce('hungry', 'Çok acıktım, bana biraz yemek atar mısınız?', 5 * 60000)
       report('hungry', { food: bot.food })
@@ -778,6 +784,7 @@ async function runJob (kind, blockNames, count, label, quiet = false) {
       await bot.dig(b, true)
       job.done++
       await collectDrops(pos)
+      if (kind === 'maden') await maybePlaceTorch().catch(e => log('Meşale dikemedim:', e.message))
       if (Math.random() < 0.15) await wait(rand(800, 2500)) // ara sıra soluklan
     } catch (e) {
       if (!S.target && !S.fleeing) failed.add(pos.toString())
@@ -810,21 +817,77 @@ async function craftItem (name, times = 1, table = null) {
   return true
 }
 
-async function placeCraftingTable () {
-  const item = bot.inventory.items().find(i => i.name === 'crafting_table')
+// Envanterdeki bir bloğu yanındaki boş zemine koyar (çalışma masası, meşale...)
+async function placeItemNear (name, spots = [[1, 0], [-1, 0], [0, 1], [0, -1], [1, 1], [-1, -1], [2, 0], [0, 2]]) {
+  const item = bot.inventory.items().find(i => i.name === name)
   if (!item) return null
   const base = bot.entity.position.floored()
-  for (const [dx, dz] of [[1, 0], [-1, 0], [0, 1], [0, -1], [1, 1], [-1, -1], [2, 0], [0, 2]]) {
+  for (const [dx, dz] of spots) {
     const ground = bot.blockAt(base.offset(dx, -1, dz))
     const above = bot.blockAt(base.offset(dx, 0, dz))
-    if (ground && ground.boundingBox === 'block' && above && above.name === 'air') {
+    if (ground && ground.boundingBox === 'block' && above && (above.name === 'air' || above.name === 'cave_air')) {
       await bot.equip(item, 'hand')
       try { await bot.placeBlock(ground, new Vec3(0, 1, 0)) } catch (e) {}
       const placed = bot.blockAt(base.offset(dx, 0, dz))
-      if (placed?.name === 'crafting_table') return placed
+      if (placed?.name === name) return placed
     }
   }
   return null
+}
+const placeCraftingTable = () => placeItemNear('crafting_table')
+
+// Madende karanlıksa meşale diker (yoksa kömür + çubukla yapar), böylece mob doğmaz ve yolu bulunur
+let lastTorch = null
+async function maybePlaceTorch () {
+  const feet = bot.blockAt(bot.entity.position.floored())
+  if (!feet || feet.skyLight > 0 || feet.light > 4) return
+  if (lastTorch && lastTorch.distanceTo(bot.entity.position) < 7) return
+  if (!bot.inventory.items().some(i => i.name === 'torch')) {
+    const fuel = countItems(n => n === 'coal' || n === 'charcoal')
+    if (!fuel) return
+    if (countItems(n => n === 'stick') < 1) {
+      if (countItems(n => n.endsWith('_planks')) < 2) {
+        const log = bot.inventory.items().find(i => i.name.endsWith('_log'))
+        if (log) await craftItem(plankNameFor(log.name), 1).catch(() => {})
+      }
+      await craftItem('stick', 1).catch(() => {})
+    }
+    if (!(await craftItem('torch', 1).catch(() => false))) return
+  }
+  const placed = await placeItemNear('torch', [[0, 0], [1, 0], [-1, 0], [0, 1], [0, -1]])
+  if (placed) { lastTorch = placed.position.clone(); log('Meşale diktim.') }
+}
+
+// Yakındaki sandık/varilden işine yarayan eşyayı alır (aç işçi yemek, kazmasız madenci kazma)
+async function withdrawFromChest (pred, max = 64) {
+  const ids = ['chest', 'trapped_chest', 'barrel'].map(n => bot.registry.blocksByName[n]?.id).filter(x => x != null)
+  const block = bot.findBlock({ matching: ids, maxDistance: 32 })
+  if (!block) return 0
+  const job = { kind: 'depodan', done: 0 }
+  const prevJob = S.job
+  if (prevJob) return 0 // başka iş varken bölme
+  S.job = job
+  S.mode = 'is'
+  let container = null
+  try {
+    bot.pathfinder.setMovements(safeMoves)
+    await gotoTimeout(new GoalLookAtBlock(block.position, bot.world), 30000)
+    if (S.job !== job) return 0
+    container = await bot.openContainer(block)
+    for (const it of container.containerItems().filter(i => pred(i.name))) {
+      if (job.done >= max) break
+      const n = Math.min(it.count, max - job.done)
+      try { await container.withdraw(it.type, null, n); job.done += n } catch (e) { break }
+    }
+    if (job.done) log(`Sandıktan ${job.done} eşya aldım.`)
+    return job.done
+  } catch (e) {
+    log('Sandıktan alamadım:', e.message)
+    return 0
+  } finally {
+    try { container && container.close() } catch (e) {}
+    if (S.job === job) { S.job = null; S.mode = S.baseMode; resume() }
+  }
 }
 
 // Odundan tahta, çubuk, çalışma masası ve kazma yapar. Taş varsa taş kazma yapar.
@@ -1081,6 +1144,10 @@ async function workLoopTick () {
       if (!done) await wait(30000) // yakında ağaç yok, gezinip tekrar bakar
     } else if (S.role === 'madenci') {
       // Kazma yoksa önce odun toplayıp kendisi yapar
+      if (!bot.inventory.items().some(i => i.name.endsWith('_pickaxe'))) {
+        await withdrawFromChest(n => n.endsWith('_pickaxe'), 1) // depoda kazma varsa al
+        await gearTick()
+      }
       if (!(await ensurePickaxe(true))) {
         await runJob('odun', logNames(), 3, 'odun', true)
         if (!(await ensurePickaxe())) { report('needtool', { block: 'pickaxe' }); await wait(30000); return }
@@ -1098,6 +1165,26 @@ async function workLoopTick () {
   } finally { workLoopRunning = false }
 }
 
+// Şefin raporu için önemli eşyaların özeti (odun, taş, maden, ekin)
+const LOOT_GROUPS = {
+  odun: n => n.endsWith('_log'),
+  taş: n => n === 'cobblestone' || n === 'cobbled_deepslate',
+  kömür: n => n === 'coal',
+  demir: n => n === 'raw_iron' || n === 'iron_ingot',
+  bakır: n => n === 'raw_copper',
+  altın: n => n === 'raw_gold' || n === 'gold_ingot',
+  elmas: n => n === 'diamond',
+  ekin: n => ['wheat', 'carrot', 'potato', 'beetroot'].includes(n)
+}
+function lootSummary () {
+  const out = {}
+  for (const [k, pred] of Object.entries(LOOT_GROUPS)) {
+    const c = countItems(pred)
+    if (c) out[k] = c
+  }
+  return out
+}
+
 function statusTick () {
   if (!bot.entity) return
   const p = bot.entity.position
@@ -1110,7 +1197,8 @@ function statusTick () {
     fighting: S.target?.name || null,
     job: S.job ? { kind: S.job.kind, done: S.job.done, count: S.job.count } : null,
     sleeping: bot.isSleeping,
-    items: bot.inventory.items().length
+    items: bot.inventory.items().length,
+    inv: lootSummary()
   })
 }
 
