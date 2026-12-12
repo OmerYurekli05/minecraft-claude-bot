@@ -46,7 +46,9 @@ const T = {
   stuckAfter: 180000, // bu kadar süre kıpırdamazsa takıldı say
   shareCooldown: 2 * 60000,
   restHp: 8, // bu canın altında dinlenmeye çek
-  backHp: 16 // bu cana gelince işine dön
+  backHp: 16, // bu cana gelince işine dön
+  restMax: 4 * 60000, // en uzun dinlenme
+  staleStatus: 15000 // bu kadar süredir durum gelmeyen bot çevrimdışı sayılır
 }
 
 function createEkip ({ say, log, config, prefix, getBot, getHome, getDepot, onAlarm }) {
@@ -193,6 +195,12 @@ function createEkip ({ say, log, config, prefix, getBot, getHome, getDepot, onAl
   function popOverride (m, kind) {
     if (!m.override || m.override.kind !== kind) return false
     const s = m.override.saved
+    // Gece hâlâ sürüyorsa işçi asıl işine değil, bir alttaki gece nöbetine döner
+    if (kind !== 'gece' && nightShift && !m.pinned && WORK_ROLES.includes(s.role)) {
+      m.override = { kind: 'gece', saved: s }
+      setRole(m, 'bekci', village ? { center: village.center, radius: village.radius } : {})
+      return true
+    }
     m.override = null
     setRole(m, s.role, s.args)
     return true
@@ -288,11 +296,13 @@ function createEkip ({ say, log, config, prefix, getBot, getHome, getDepot, onAl
       case 'hello': break
       case 'spawn':
         m.online = true
+        m.restarts = 0 // sağlıklı girdi; çökme sayacını sıfırla
         log(`${m.name} sunucuya girdi (${m.role}).`)
         if (depot) order(m, { type: 'depot', pos: depot })
         order(m, { type: 'role', role: m.role, args: m.args })
         break
-      case 'status': m.status = msg; m.online = true; break
+      case 'status': m.status = { ...msg, at: Date.now() }; m.online = true; break
+      case 'offline': m.online = false; break
       case 'fight': m.lastFight = { pos: msg.pos, mob: msg.mob, at: Date.now() }; break
       case 'lowhp':
         decide(`${m.name} yaralı, geri çekiliyor.`, 'low_' + m.name, 60000)
@@ -331,7 +341,7 @@ function createEkip ({ say, log, config, prefix, getBot, getHome, getDepot, onAl
     if (!pos || !auto) return
     const now = Date.now()
     const candidates = list()
-      .filter(o => o !== victim && o.online && o.status && !o.status.fighting && o.helpUntil < now &&
+      .filter(o => o !== victim && o.online && o.status && !o.status.fighting && o.helpUntil < now && o.role !== 'takip' &&
         o.role !== 'muhafiz' && o.role !== 'dinlen' && o.status.hp > 10 && d2(o.status.pos, pos) < 96)
       .sort((a, b) => (a.role === 'bekci' ? 0 : 1) - (b.role === 'bekci' ? 0 : 1) || d2(a.status.pos, pos) - d2(b.status.pos, pos))
     const helper = candidates[0]
@@ -352,8 +362,9 @@ function createEkip ({ say, log, config, prefix, getBot, getHome, getDepot, onAl
   function findDonor (m, what, min) {
     if (!m.status) return null
     return list()
-      .filter(o => o !== m && o.online && o.status && !o.status.fighting && o.role !== 'dinlen' &&
-        (o.status.inv?.[what] || 0) >= min && d2(o.status.pos, m.status.pos) < 128)
+      .filter(o => o !== m && o.online && o.status && !o.status.fighting &&
+        !['dinlen', 'muhafiz', 'takip', 'uyu'].includes(o.role) &&
+        (o.status.inv?.[what] || 0) >= min && d2(o.status.pos, m.status.pos) < 64)
       .sort((a, b) => d2(a.status.pos, m.status.pos) - d2(b.status.pos, m.status.pos))[0]
   }
 
@@ -406,8 +417,18 @@ function createEkip ({ say, log, config, prefix, getBot, getHome, getDepot, onAl
     } else {
       for (const m of list()) popOverride(m, 'uyku')
     }
+    // Uyanma olayı kaçmış ya da oyuncu yatakta çıkmış olabilir: sabah listeyi temizle
+    if (!night) humansSleeping.clear()
 
     if (!village) { nightShift = false; return }
+    // Gece sürerken (alarm, dinlenme sonrası) boşta kalan işçiyi yeniden nöbete al
+    if (night && nightShift && !sleeping) {
+      let re = 0
+      for (const m of list()) {
+        if (!m.override && !m.pinned && WORK_ROLES.includes(m.role) && pushOverride(m, 'gece', 'bekci', {})) re++
+      }
+      if (re) assignGuards()
+    }
     if (night && !nightShift && !sleeping) {
       nightShift = true
       const moved = []
@@ -427,14 +448,18 @@ function createEkip ({ say, log, config, prefix, getBot, getHome, getDepot, onAl
 
   // 2) Alarm: birden çok bot savaşıyorsa, çok mob varsa ya da baskın başladıysa herkesi sıcak noktaya topla
   function alarmTick (now) {
-    const recent = list().filter(m => m.lastFight && now - m.lastFight.at < 10000)
-    const hostiles = list().reduce((a, m) => a + (m.status && m.online ? (m.status.hostiles || 0) : 0), 0)
+    // Madenciler mağarada sürekli mob görür, onları sayma. Aynı mobları birden çok bot görebileceği için
+    // toplam değil, köy çevresindeki en kalabalık noktayı al.
+    const nearVillage = (p) => !village || d2(p, village.center) <= village.radius + 16
+    const recent = list().filter(m => m.lastFight && now - m.lastFight.at < 10000 && baseRole(m) !== 'madenci' && nearVillage(m.lastFight.pos))
+    const hostiles = list().reduce((a, m) => (m.status && m.online && baseRole(m) !== 'madenci' && nearVillage(m.status.pos))
+      ? Math.max(a, m.status.hostiles || 0) : a, 0)
     const raidMob = recent.some(m => RAID_MOBS.has(m.lastFight.mob))
     let reason = null
     if (raidActive) reason = 'köye baskın var'
     else if (raidMob) reason = 'yağmacılar geldi'
-    else if (recent.length >= 2) reason = `${recent.length} kişi aynı anda savaşıyor`
-    else if (hostiles >= 6) reason = `etrafta ${hostiles} düşman mob var`
+    else if (recent.length >= 3) reason = `${recent.length} kişi aynı anda savaşıyor`
+    else if (hostiles >= 6) reason = `bir noktada ${hostiles} düşman mob var`
 
     if (reason) {
       let pos = village?.center
@@ -487,9 +512,13 @@ function createEkip ({ say, log, config, prefix, getBot, getHome, getDepot, onAl
       const s = m.status
       if (!s || !m.online) continue
       const resting = m.override && m.override.kind === 'dinlen'
+      // Yemeği olmayan bot can dolduramaz: dinlenen her bota yemek götürt
+      if (resting && !(s.inv && s.inv.yemek)) supplyFood(m)
       if (!resting && s.hp <= T.restHp && !s.fighting && m.role !== 'muhafiz' && m.role !== 'takip') {
+        m.restSince = Date.now()
         const sector = m.role === 'bekci' ? m.args : null
         if (!pushOverride(m, 'dinlen', 'dinlen', { center: safePlace() })) continue
+        if (!(s.inv && s.inv.yemek)) supplyFood(m)
         let cover = null
         if (sector && sector.center) {
           cover = list().find(o => o !== m && o.online && !o.pinned && !o.override && WORK_ROLES.includes(o.role) &&
@@ -498,12 +527,13 @@ function createEkip ({ say, log, config, prefix, getBot, getHome, getDepot, onAl
           else cover = null
         }
         decide(`${m.name} yaralı (can ${s.hp}), dinlenmeye çekiliyor.${cover ? ` Yerine ${cover.name} nöbette.` : ''}`, 'rest_' + m.name, 60000)
-      } else if (resting && s.hp >= T.backHp) {
+      } else if (resting && (s.hp >= T.backHp || Date.now() - (m.restSince || 0) > T.restMax)) {
+        const healed = s.hp >= T.backHp
         popOverride(m, 'dinlen')
         for (const o of list()) {
           if (o.coveringFor === m.name) { o.coveringFor = null; popOverride(o, 'nobet') }
         }
-        decide(`${m.name} toparlandı, işine dönüyor.`, 'back_' + m.name, 60000)
+        decide(healed ? `${m.name} toparlandı, işine dönüyor.` : `${m.name} uzun süredir dinleniyor ama canı dolmadı (yemeği yok olabilir), işine döndürdüm.`, 'back_' + m.name, 60000)
         assignGuards()
       }
     }
@@ -554,10 +584,13 @@ function createEkip ({ say, log, config, prefix, getBot, getHome, getDepot, onAl
   function stuckTick (now) {
     for (const m of list()) {
       const s = m.status
-      if (!s || !m.online || s.sleeping || ['dur', 'dinlen', 'uyu', 'takip', 'muhafiz'].includes(m.role)) { m.stuck = null; continue }
+      // Ekinleri bekleyen çiftçi bilerek durur, takılmış sayılmaz
+      const idleFarmer = !!(s && s.job && s.job.kind === 'tarim')
+      if (!s || !m.online || s.sleeping || idleFarmer || ['dur', 'dinlen', 'uyu', 'takip', 'muhafiz'].includes(m.role)) { m.stuck = null; continue }
       const progress = s.job ? s.job.done : -1
       if (!m.stuck || d2(m.stuck.pos, s.pos) > 1.5 || Math.abs(m.stuck.pos.y - s.pos.y) > 1.5 || m.stuck.progress !== progress) {
-        m.stuck = { pos: s.pos, since: now, progress, strikes: m.stuck ? m.stuck.strikes : 0 }
+        // Gerçekten ilerlediyse uyarı sayısı sıfırlanır
+        m.stuck = { pos: s.pos, since: now, progress, strikes: 0 }
         continue
       }
       if (now - m.stuck.since < T.stuckAfter) continue
@@ -598,6 +631,9 @@ function createEkip ({ say, log, config, prefix, getBot, getHome, getDepot, onAl
     if (!members.size) return
     const now = Date.now()
     const night = isNightNow()
+    for (const m of members.values()) {
+      if (m.online && m.status && now - m.status.at > T.staleStatus) m.online = false // eski bilgiyle karar verme
+    }
     morningTick(night)
     if (!auto) return
     nightTick(night)
@@ -733,6 +769,7 @@ function createEkip ({ say, log, config, prefix, getBot, getHome, getDepot, onAl
       const n = list().length
       list().forEach(dismiss)
       nightShift = false
+      if (alarm && onAlarm) onAlarm(null)
       alarm = null
       return say(n ? `Ekibi dağıttım (${n} bot). Teşekkürler çocuklar! ("bot ekip geri yükle" ile geri gelirler)` : 'Zaten ekip yok.')
     }
@@ -773,8 +810,9 @@ function createEkip ({ say, log, config, prefix, getBot, getHome, getDepot, onAl
       if (v === 'aç' || v === 'ac' || v === 'açık') auto = true
       else if (v === 'kapat' || v === 'kapalı' || v === 'kapali') {
         auto = false
-        for (const m of list()) for (const k of Object.keys(OVERRIDE_PRI)) popOverride(m, k)
         nightShift = false
+        for (const m of list()) for (const k of Object.keys(OVERRIDE_PRI)) popOverride(m, k)
+        if (alarm && onAlarm) onAlarm(null)
         alarm = null
       } else auto = !auto
       scheduleSave()
@@ -878,6 +916,7 @@ function createEkip ({ say, log, config, prefix, getBot, getHome, getDepot, onAl
     if (sleeping) humansSleeping.add(name)
     else humansSleeping.delete(name)
   }
+  const onPlayerLeft = (name) => humansSleeping.delete(name)
 
   function onRaid (active) {
     if (active && !raidActive) decide('Köye baskın başladı!', 'raid', 60000)
@@ -893,6 +932,7 @@ function createEkip ({ say, log, config, prefix, getBot, getHome, getDepot, onAl
     setHome,
     setDepot,
     onHumanSleep,
+    onPlayerLeft,
     onRaid,
     members,
     killAll,

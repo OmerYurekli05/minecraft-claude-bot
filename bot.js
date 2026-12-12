@@ -251,6 +251,7 @@ function createBot () {
     const isHuman = (e) => e && e.type === 'player' && e !== bot.entity && e.username && !e.username.startsWith(WORKER_PREFIX)
     bot.on('entitySleep', safe((e) => { if (isHuman(e) && ekip) ekip.onHumanSleep(e.username, true) }))
     bot.on('entityWake', safe((e) => { if (isHuman(e) && ekip) ekip.onHumanSleep(e.username, false) }))
+    bot.on('playerLeft', safe((p) => { if (ekip && p && p.username) ekip.onPlayerLeft(p.username) }))
     const raidBar = (bar) => /raid|baskın|baskin/i.test(barTitle(bar))
     bot.on('bossBarCreated', safe((bar) => { if (raidBar(bar) && ekip) ekip.onRaid(true) }))
     bot.on('bossBarUpdated', safe((bar) => { if (raidBar(bar) && ekip) ekip.onRaid(true) }))
@@ -278,6 +279,7 @@ function createBot () {
   bot.on('end', (reason) => {
     intervals.forEach(clearInterval)
     intervals = []
+    report('offline', { reason: String(reason) }) // şef eski durum bilgisiyle karar vermesin
     if (quitting) return
     log('Bağlantı koptu:', reason, '- 10 sn sonra tekrar bağlanıyorum.')
     setTimeout(createBot, 10000 + (WORKER ? rand(0, 5000) : 0))
@@ -418,9 +420,10 @@ function fightTick () {
   if (S.shooting) return true
   const bow = hasBowAndArrows()
   // Yayı varsa mesafeyi korur, yoksa yanına koşar
-  const keep = bow && t.name !== 'creeper' ? 7 : 1.5
+  const canShoot = bow && t.name !== 'creeper' && clearShot(t)
+  const keep = canShoot ? 7 : 1.5 // atış hattı kapalıysa yakına girip kılıçla vur
   if (bot.pathfinder.goal?.entity !== t || bot.pathfinder.goal?.rangeSq !== keep * keep) bot.pathfinder.setGoal(new GoalFollow(t, keep), true)
-  if (bow && d > 5 && d < 24 && !S.eating && Date.now() - (S.lastShot || 0) > 1600 && clearShot(t)) { shootAt(t); return true }
+  if (canShoot && d > 5 && d < 24 && !S.eating && Date.now() - (S.lastShot || 0) > 1600) { shootAt(t); return true }
   // Okçuya yaklaşırken kalkanı kaldır, vuracağı zaman indir
   const ranged = RANGED_MOBS.has(t.name) && bot.inventory.slots[45]?.name === 'shield'
   if (ranged && d > 3.5 && !S.shieldUp) { bot.activateItem(true); S.shieldUp = true }
@@ -476,8 +479,9 @@ async function shootAt (t) {
       await bot.lookAt(t.position.offset(0, t.height * 0.6 + d * d * 0.0016, 0), true)
       await wait(100)
     }
-    // Gerilirken biri araya girdiyse oku atmadan indir
-    if (!bot.entities[t.id] || !clearShot(t)) { bot.deactivateItem(); await equipWeapon(); return }
+    // Gerilirken biri araya girdiyse oku atmadan indir: yayı bırakmak oku fırlatır,
+    // elindeki eşyayı değiştirmek ise atışı iptal eder
+    if (!bot.entities[t.id] || !clearShot(t)) { await cancelDraw(); return }
     bot.deactivateItem()
     log('Ok attım:', t.name)
   } catch (e) {
@@ -486,6 +490,13 @@ async function shootAt (t) {
     S.shooting = false
     await equipWeapon()
   }
+}
+
+async function cancelDraw () {
+  const weapon = bot.inventory.items().find(i => WEAPONS.includes(i.name))
+  if (weapon) await bot.equip(weapon, 'hand').catch(() => {})
+  else bot.setQuickBarSlot((bot.quickBarSlot + 1) % 9)
+  log('Atıştan vazgeçtim, arada biri var.')
 }
 
 function endFight () {
@@ -738,8 +749,19 @@ function sleepTick () {
   if (S.mode === 'devriye' || S.mode === 'koru') return // nöbetçi uyumaz
   if (!isNight() || Date.now() < S.nextSleepTry) return
   if (!String(bot.game.dimension).includes('overworld')) return // Nether'de yatak patlar!
-  const bed = bot.findBlock({ matching: b => bot.isABed(b), maxDistance: S.role === 'uyu' ? 48 : 24 })
-  if (!bed) return
+  // Boş yataklardan birini seç; ekip botları numaralarına göre farklı yatağa yönelir (hepsi aynı yatağa koşmasın)
+  const bedIds = bot.registry.blocksArray.filter(b => bot.isABed(b)).map(b => b.id)
+  const beds = bot.findBlocks({ matching: bedIds, maxDistance: S.role === 'uyu' ? 48 : 24, count: 40 })
+    .map(p => bot.blockAt(p))
+    .filter(b => {
+      if (!b || !bot.isABed(b)) return false
+      const md = bot.parseBedMetadata(b)
+      return md.part && !md.occupied // yatağın baş tarafı, boş olanlar (her yatak bir kez sayılır)
+    })
+  if (!beds.length) return
+  const slot = WORKER ? (parseInt(USERNAME.slice(WORKER_PREFIX.length)) || 0) + (S.bedTries || 0) : (S.bedTries || 0)
+  const bed = beds[slot % beds.length]
+  S.bedTries = (S.bedTries || 0) + 1
   S.nextSleepTry = Date.now() + 30000
   S.busy = true
   ;(async () => {
@@ -747,6 +769,7 @@ function sleepTick () {
       bot.pathfinder.setMovements(safeMoves)
       await gotoTimeout(new GoalLookAtBlock(bed.position, bot.world), 20000)
       await bot.sleep(bed)
+      S.bedTries = 0
       if (!WORKER) say(pick(['İyi geceler! Siz de yatın da gece çabuk geçsin.', 'Ben yattım, gece çabuk geçsin diye siz de yatın.']))
     } catch (e) {
       log('Uyuyamadım:', e.message)
@@ -1350,10 +1373,15 @@ async function shareItems (to, what, count) {
   let items = bot.inventory.items().filter(i => pred(i.name))
   if (what === 'kazma') items = items.sort((a, b) => a.type - b.type).slice(0, 1) // kendine en iyisini sakla
   if (!items.length) return report('sharefail', { to, what })
-  S.busy = true
+  // "is" modunda bir iş olarak: yolda saldırılırsa karşılık verebilsin (busy beyni kapatırdı)
+  const prevMode = modeToRestore()
+  const job = { kind: 'paylas', done: 0 }
+  S.job = job
+  S.mode = 'is'
   try {
     bot.pathfinder.setMovements(safeMoves)
-    await gotoTimeout(new GoalFollow(target, 2), 25000)
+    await gotoTimeout(new GoalFollow(target, 2), 45000)
+    if (S.job !== job) return report('sharefail', { to, what })
     await bot.lookAt(target.position.offset(0, target.height, 0), true)
     let left = count
     for (const it of items) {
@@ -1368,8 +1396,12 @@ async function shareItems (to, what, count) {
   } catch (e) {
     report('sharefail', { to, what })
   } finally {
-    S.busy = false
-    resume()
+    if (S.job === job) {
+      S.job = null
+      // İşçi mesleğine (çiftçi döngüsü dahil) baştan döner
+      if (WORKER && S.role) applyRole(S.role, S.roleArgs)
+      else { S.mode = prevMode; resume() }
+    }
   }
 }
 
@@ -1451,7 +1483,7 @@ function onChat (username, message) {
   const parts = cmd.split(/\s+/)
   const player = bot.players[username]?.entity
 
-  const stopJob = () => { S.job = null; S.target = null }
+  const stopJob = () => { S.job = null; S.target = null; S.alarmPrev = null } // kullanıcı emri alarm dönüşünü iptal eder
 
   if (parts[0] === 'ekip') {
     if (!ekip) return say('Ekip özelliği yüklenemedi.')

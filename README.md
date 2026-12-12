@@ -96,21 +96,21 @@ bir süreçte çalışır, chat'e yazmaz (spam olmasın diye), sadece Claude'dan
 Her kararı `bot ekip şef` ile sorabilirsin. Senin `ekip görev` ya da isimle verdiğin meslekler kilitlidir; şef onları kendi kafasına göre değiştirmez.
 
 - **Gece vardiyası:** Gece olunca oduncu, madenci, çiftçi ve gezginleri köy nöbetine çağırır, sabah işlerine geri yollar.
-- **Alarm:** İki bot aynı anda savaşıyorsa, etrafta 6'dan fazla düşman varsa, yağmacılar geldiyse ya da baskın barı çıktıysa herkesi (muhafız hariç) sıcak noktaya toplar. Şef kendisi de yaşa/gez modundaysa savunmaya katılır. 45 sn sakin geçince herkes yerine döner.
+- **Alarm:** Köy çevresinde üç bot aynı anda savaşıyorsa, tek bir noktada 6 ya da daha fazla düşman varsa (mağaradaki madenciler sayılmaz), yağmacılar geldiyse ya da baskın barı çıktıysa herkesi (muhafız hariç) sıcak noktaya toplar. Şef kendisi de yaşa/gez modundaysa savunmaya katılır. 45 sn sakin geçince herkes yerine döner.
 - **Yardım:** Tek başına zorlu bir mobla (ravager, cadı, creeper...) savaşan ya da canı azalan bota en yakın boştaki bekçiyi yollar.
-- **Dinlenme ve nöbet devri:** Canı 8'in altına düşen botu depoya/eve/köy merkezine çeker. Yaralı bekçiyse onun bölgesine bir işçiyi geçici nöbetçi yapar. Can 16'ya gelince ikisi de eski işine döner.
+- **Dinlenme ve nöbet devri:** Canı 8'in altına düşen botu depoya/eve/köy merkezine çeker. Yaralı bekçiyse onun bölgesine bir işçiyi geçici nöbetçi yapar. Yemeği yoksa ona yemek götürtür. Can 16'ya gelince ya da 4 dakika dolunca ikisi de eski işine döner.
 - **Paylaşım:** Aç olan bota yemeği olan en yakın arkadaşını yemek götürmeye yollar. Kazmasız madenciye yedek kazması olanı, yoksa oduncuyu kazma yapacak odunla yollar. Alan bot o sırada işini bırakıp yere atılanı toplar.
 - **İhtiyaca göre meslek** (dakikada bir, bot başına 5 dakikada bir en fazla):
   - Köyde bekçi kalmadıysa birini bekçi yapar.
   - Ekipte yemek azaldıysa birini çiftçi yapar.
   - Odun bittiyse ve madenciler kazma yapamıyorsa birini oduncu yapar.
   - 192'den fazla odun biriktiyse bir oduncuyu madene yollar.
-- **Takılma:** 3 dakika kıpırdamayan ve işi ilerlemeyen botu köye çağırır. Üçüncü seferde süreci yeniden başlatır.
-- **Uyku:** Bir oyuncu yatağa girince ekibi de yatırmaya çalışır ki gece atlanabilsin. Yatağı olmayan bot kalırsa sunucuda `/gamerule playersSleepingPercentage 50` gerekebilir.
+- **Takılma:** 3 dakika kıpırdamayan ve işi ilerlemeyen botu köye çağırır (ekin bekleyen çiftçi hariç). Üçüncü seferde süreci yeniden başlatır.
+- **Uyku:** Bir oyuncu yatağa girince ekibi de yatırmaya çalışır ki gece atlanabilsin. Her bot farklı bir boş yatağa yönelir. Yatağı olmayan bot kalırsa sunucuda `/gamerule playersSleepingPercentage 50` gerekebilir.
 - **Sabah brifingi:** Her sabah dün toplananları ve günün kadrosunu söyler.
 - **Bakım:** Ölen bot eşyalarını almaya gider ve işine döner. Çöken bot 15 sn sonra yeniden açılır (en fazla 5 kez). Botlar sunucuya 5 sn arayla girer (sunucu hızlı bağlantıları atabiliyor). En fazla 10 bot.
 
-Geçici görevler öncelik sırasıyla üst üste biner (gece < alarm/nöbet devri < uyku < dinlenme). Hangisi biterse bot bir alttakine, en sonunda asıl mesleğine döner.
+Geçici görevler öncelik sırasıyla üst üste biner (gece < alarm/nöbet devri < uyku < dinlenme). Hangisi biterse bot bir alttakine, en sonunda asıl mesleğine döner. Örneğin gece alarmı bitince işçi oduncu olarak değil, gece nöbetçisi olarak devam eder.
 
 ## İnsan gibi davranışlar
 
