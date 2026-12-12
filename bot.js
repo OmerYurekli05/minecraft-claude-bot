@@ -151,6 +151,9 @@ let bot
 let intervals = []
 let quitting = false
 let ekip = null // şef tarafında ekip yöneticisi
+// Bağlantı takibi: sürekli kısa sürede kopuyorsa (ağır/lag'lı sunucu) yeniden bağlanmayı seyrelt,
+// her girişte selam verip sohbeti doldurma
+const conn = { lastSpawn: 0, lastEnd: 0, greeted: false, quickDrops: 0 }
 const S = {}
 function resetState () {
   Object.assign(S, {
@@ -247,9 +250,12 @@ function createBot () {
     if (WORKER) {
       report('spawn')
       if (S.role) setTimeout(() => applyRole(S.role, S.roleArgs), 1500)
-    } else {
+    } else if (!conn.greeted || Date.now() - conn.lastEnd > 5 * 60000) {
+      // Sadece ilk girişte ya da 5 dakikadan uzun bir aradan sonra selam ver
+      conn.greeted = true
       setTimeout(() => say(pick(['Selam millet!', 'Ben geldim!', 'Selam! Komutlar için "bot yardım" yazın.'])), rand(1500, 4000))
     }
+    conn.lastSpawn = Date.now()
     intervals.push(setInterval(safe(brain), 250))
     intervals.push(setInterval(safe(eatTick), 1000))
     intervals.push(setInterval(safe(sleepTick), 5000))
@@ -297,8 +303,17 @@ function createBot () {
     intervals = []
     report('offline', { reason: String(reason) }) // şef eski durum bilgisiyle karar vermesin
     if (quitting) return
-    log('Bağlantı koptu:', reason, '- 10 sn sonra tekrar bağlanıyorum.')
-    setTimeout(createBot, 10000 + (WORKER ? rand(0, 5000) : 0))
+    const now = Date.now()
+    // Bu denemede oyuna girebildiyse ne kadar kaldı? Hiç giremediyse 0.
+    const lived = conn.lastSpawn > conn.lastEnd ? now - conn.lastSpawn : 0
+    conn.lastEnd = now
+    // Hiç giremeyen ya da 3 dakikadan kısa kalan bağlantı "hızlı kopma" sayılır: bekleme 10 sn → 30 → 60 → 120 sn
+    if (lived < 3 * 60000) conn.quickDrops++
+    else conn.quickDrops = 0
+    const delay = [10, 10, 30, 60, 120][Math.min(conn.quickDrops, 4)] * 1000 + (WORKER ? rand(0, 5000) : 0)
+    log('Bağlantı koptu:', reason, `- ${Math.round(delay / 1000)} sn sonra tekrar bağlanıyorum.` +
+      (conn.quickDrops >= 2 ? ' (Sunucu sürekli atıyor, muhtemelen çok yavaş ya da lag var.)' : ''))
+    setTimeout(createBot, delay)
   })
 }
 
