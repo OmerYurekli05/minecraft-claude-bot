@@ -504,6 +504,7 @@ function crouchWave () {
 function tryPickupItems () {
   if (S.itemTarget && bot.entities[S.itemTarget.id] && Date.now() - S.moveStarted < 10000) return true
   S.itemTarget = null
+  if (S.noPickupUntil && Date.now() < S.noPickupUntil) return false
   const item = bot.nearestEntity(e => e.name === 'item' && dist(e) < 8 && Math.abs(e.position.y - bot.entity.position.y) < 3)
   if (!item) return false
   S.itemTarget = item
@@ -663,17 +664,24 @@ async function afterRespawn () {
     dp.distanceTo(bot.entity.position) < 150 && dp.y > -60 && S.mode !== 'takip' && S.mode !== 'koru'
   if (!canGo) return WORKER && S.role ? applyRole(S.role, S.roleArgs) : resume()
   say(`Eşyalarım ${Math.round(dp.x)} ${Math.round(dp.y)} ${Math.round(dp.z)} civarında kaldı, almaya gidiyorum.`)
-  S.busy = true
+  // "is" modunda bir iş olarak yapılır: beyin açık kalır, yolda creeper'dan kaçar, saldırana karşılık verir.
+  // Yolda kavga ya da başka bir emir araya girerse bir daha denemez.
+  const job = { kind: 'esya', done: 0 }
+  S.job = job
+  S.mode = 'is'
   try {
     bot.pathfinder.setMovements(safeMoves)
     await gotoTimeout(new GoalNear(dp.x, dp.y, dp.z, 2), 90000)
-    await collectDrops(dp, 10)
+    if (S.job === job) await collectDrops(dp, 10)
   } catch (e) {
     log('Eşyalara ulaşamadım:', e.message)
   } finally {
-    S.busy = false
-    if (WORKER && S.role) applyRole(S.role, S.roleArgs)
-    else resume()
+    if (S.job === job) {
+      S.job = null
+      S.mode = S.baseMode
+      if (WORKER && S.role) applyRole(S.role, S.roleArgs)
+      else resume()
+    }
   }
 }
 
@@ -695,6 +703,7 @@ async function giveItems (username, all) {
     await gotoTimeout(new GoalFollow(target, 2), 30000)
     await bot.lookAt(target.position.offset(0, target.height, 0), true)
     for (const it of items) { await bot.tossStack(it); await wait(rand(100, 300)) }
+    S.noPickupUntil = Date.now() + 20000 // attığını (ya da ekip arkadaşının attığını) geri toplamasın
     say(`Al ${username}, ${items.length} çeşit eşya.`)
   } catch (e) {
     say('Sana ulaşamadım.')
@@ -841,6 +850,7 @@ async function ensurePickaxe (upgrade = false) {
     }
     if (!table) { log('Çalışma masası yok/koyamadım'); return false }
     await gotoTimeout(new GoalNear(table.position.x, table.position.y, table.position.z, 2), 20000).catch(() => {})
+    if (S.mode !== 'is') return false // yolda başka bir emir geldi
     const stone = countItems(n => n === 'cobblestone' || n === 'cobbled_deepslate')
     const made = (stone >= 3 && await craftItem('stone_pickaxe', 1, table)) || (!anyPick && await craftItem('wooden_pickaxe', 1, table))
     if (made) {
@@ -872,11 +882,14 @@ async function harvestOnce (radius) {
   const center = bot.entity.position.floored()
   const list = ripeCrops(center, radius).slice(0, 12)
   if (!list.length) return
+  const job = { kind: 'hasat', done: 0 }
+  S.job = job
   S.mode = 'is'
   try {
     for (const b of list) {
-      if (S.target || S.fleeing) break
+      if (S.job !== job || S.target || S.fleeing) break
       await gotoTimeout(new GoalNear(b.position.x, b.position.y, b.position.z, 2), 15000).catch(() => {})
+      if (S.job !== job) break // araya başka bir emir girdi
       const cur = bot.blockAt(b.position)
       if (cur && cur.name === b.name) await bot.dig(cur, true).catch(() => {})
       await wait(300)
@@ -884,8 +897,11 @@ async function harvestOnce (radius) {
       await collectDrops(b.position)
     }
   } finally {
-    if (S.mode === 'is' && !S.job) S.mode = S.baseMode
-    resume()
+    if (S.job === job) {
+      S.job = null
+      S.mode = S.baseMode
+      resume()
+    }
   }
 }
 
@@ -1023,11 +1039,43 @@ function applyRole (role, args = {}) {
   resume()
 }
 
+// Envanter dolunca en yakın sandığa/varile (32 blok) alet, zırh ve yemek dışındakileri bırakır
+async function depositToChest () {
+  const ids = ['chest', 'trapped_chest', 'barrel'].map(n => bot.registry.blocksByName[n]?.id).filter(x => x != null)
+  const block = bot.findBlock({ matching: ids, maxDistance: 32 })
+  if (!block) return false
+  const job = { kind: 'depo', done: 0 }
+  S.job = job
+  S.mode = 'is'
+  let container = null
+  try {
+    bot.pathfinder.setMovements(safeMoves)
+    await gotoTimeout(new GoalLookAtBlock(block.position, bot.world), 30000)
+    if (S.job !== job) return false
+    container = await bot.openContainer(block)
+    for (const it of bot.inventory.items().filter(i => !isKeepItem(i))) {
+      try { await container.deposit(it.type, null, it.count); job.done += it.count } catch (e) { break } // sandık doldu
+      await wait(rand(80, 200))
+    }
+    log(`Sandığa ${job.done} eşya bıraktım.`)
+    return job.done > 0
+  } catch (e) {
+    log('Sandığa bırakamadım:', e.message)
+    return false
+  } finally {
+    try { container && container.close() } catch (e) {}
+    if (S.job === job) { S.job = null; S.mode = S.baseMode }
+  }
+}
+
 let workLoopRunning = false
 async function workLoopTick () {
   if (workLoopRunning || S.job || S.busy || S.target || bot.isSleeping || !bot.entity) return
   workLoopRunning = true
   try {
+    if (bot.inventory.emptySlotCount() < 6) {
+      if (!(await depositToChest())) { report('full'); await wait(60000); return }
+    }
     if (S.role === 'oduncu') {
       const done = await runJob('odun', logNames(), S.roleArgs.count || 16, 'odun', true)
       if (!done) await wait(30000) // yakında ağaç yok, gezinip tekrar bakar

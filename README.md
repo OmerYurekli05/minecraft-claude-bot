@@ -75,7 +75,7 @@ bir süreçte çalışır, chat'e yazmaz (spam olmasın diye), sadece Claude'dan
 **Meslekler**
 
 - **Bekçi:** Köyün kendi bölgesinde devriye gezer. Bekçiler köyün etrafına saat kadranı gibi eşit dağıtılır.
-- **Oduncu:** Sürekli gerçek ağaçlardan odun keser.
+- **Oduncu:** Sürekli gerçek ağaçlardan odun keser. Çantası dolunca 32 blok içindeki sandığa/varile bırakır (madenci de öyle).
 - **Madenci:** Kazması yoksa önce odun toplayıp kendisi yapar, sonra taş kazmaya geçip maden kazar.
 - **Çiftçi:** Köydeki tarlayı biçer ve yeniden eker.
 - **Muhafız:** Komutu veren oyuncuyu takip edip korur.
@@ -113,7 +113,7 @@ Yeni bağımlılık eklemedik; aşağıdaki eklentilerin fikirleri kodun içinde
 
 ## Daha sonra eklenebilecekler
 
-- Sandığa eşya bırakma ve sandıktan alma (ortak depo)
+- Sandıktan eşya alma (ortak depodan yemek ve alet)
 - Ok/yay ile uzaktan savaş, kalkanla blok
 - Köylülerle ticaret
 - Meşale dikme (madende ve köyde mob doğmasın diye)
