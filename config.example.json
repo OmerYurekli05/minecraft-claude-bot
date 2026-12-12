@@ -1,4 +1,8 @@
 {
+  "_nasıl_1": "Bu dosya örnek ayardır. İlk 'npm start' komutunda aynı klasörde config.json olarak kopyalanır.",
+  "_nasıl_2": "config.json dosyasını aç ve aşağıdaki host alanına SUNUCU_IP yerine sunucunun IP adresini yaz. Örnek: \"host\": \"192.168.1.20\"",
+  "_nasıl_3": "Sunucu farklı bir port kullanıyorsa port alanını da değiştir. Sonra tekrar 'npm start' de.",
+  "_nasıl_4": "config.json git'e eklenmez, yazdığın IP repoda görünmez. _nasıl satırlarını silmen gerekmez, bot bunları okumaz.",
   "host": "SUNUCU_IP",
   "port": 25565,
   "username": "Claude",

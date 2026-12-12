@@ -13,16 +13,11 @@ odun/maden toplar, tarım yapar ve **1-10 yardımcı botluk bir ekibi orkestra �
 npm install
 ```
 
-İlk `npm start` dediğinde ana klasörde `config.json` kendiliğinden oluşur (`config.example.json`'ın kopyası). İçindeki `host` alanına sunucunun IP adresini yaz, sonra tekrar `npm start` de:
+İlk `npm start` dediğinde ana klasörde `config.json` kendiliğinden oluşur (`config.example.json`'ın kopyası) ve bot durur. `config.json`'u aç, `host` alanına `SUNUCU_IP` yerine sunucunun IP adresini elle yaz, sonra tekrar `npm start` de. Ne yazılacağı dosyanın en üstündeki `_nasıl` satırlarında da anlatılıyor:
 
 ```json
-{
-  "host": "SUNUCU_IP",
+  "host": "192.168.1.20",
   "port": 25565,
-  "username": "Claude",
-  "version": "1.21.10",
-  "wanderRadius": 20
-}
 ```
 
 `config.json` git'e girmez (`.gitignore`'da), yani sunucu adresin repoda görünmez.
