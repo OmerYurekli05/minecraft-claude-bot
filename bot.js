@@ -1293,8 +1293,20 @@ function onChat (username, message) {
   }
   if (mentioned && /(teşekkür|tesekkur|sağol|sagol|eyvallah|eyw|tşk)/.test(msg)) return say(pick(THANKS))
   if (/^iyi geceler/.test(msg)) return sayOnce('gn', `İyi geceler ${username}!`, 30000)
-  if (!msg.startsWith('bot ')) return
-  const cmd = msg.slice(4).trim()
+
+  // Yardımcıya ismiyle seslenme: "claude_3 gel", "claude_3 madenci demir"
+  const prefixLow = WORKER_PREFIX.toLowerCase()
+  if (msg.startsWith(prefixLow) && ekip) {
+    const [name, ...rest] = msg.split(/\s+/)
+    if (/^\d+$/.test(name.slice(prefixLow.length))) return ekip.direct(username, name, rest, bot.players[username]?.entity)
+  }
+  // Şefe "bot ..." yerine ismiyle de seslenilebilir: "claude gel"
+  const myName = bot.username.toLowerCase() + ' '
+  let body = null
+  if (msg.startsWith('bot ')) body = msg.slice(4)
+  else if (msg.startsWith(myName)) body = msg.slice(myName.length)
+  if (body === null) return
+  const cmd = body.trim()
   const parts = cmd.split(/\s+/)
   const player = bot.players[username]?.entity
 
