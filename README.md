@@ -96,6 +96,7 @@ bir süreçte çalışır, chat'e yazmaz (spam olmasın diye), sadece Claude'dan
 - Chat'e anında değil, kısa bir tepki ve "yazma" süresiyle cevap verir. Cevapları her seferinde biraz farklı.
 - Dururken etrafına bakınır, yakındaki oyunculara ve hayvanlara döner, arada zıplar ya da eğilip selam verir. Bakış dönüşleri yumuşaktır.
 - Vuruş aralığı hafif rastgeledir, kazarken ara sıra soluklanır.
+- Yay ve oku varsa mobla mesafeyi koruyup ok düşüşünü hesaba katarak uzaktan atar. Kalkanı varsa iskelet/yağmacı gibi okçulara yaklaşırken kalkanı kaldırır.
 - Daha iyi zırh ve kalkan bulunca kendisi giyer.
 - Acıkıp yemeği kalmayınca yakındaki sandıktan yemek alır.
 - Canı azsa ve yiyeceği yoksa ölmek yerine geri çekilir.
@@ -115,7 +116,7 @@ Yeni bağımlılık eklemedik; aşağıdaki eklentilerin fikirleri kodun içinde
 
 ## Daha sonra eklenebilecekler
 
-- Ok/yay ile uzaktan savaş, kalkanla blok
+- Yay yapma (çubuk + ip) ve ok üretimi
 - Köylülerle ticaret
 - Köyde gece meşale dikme
 - Basit ev ya da duvar inşası
