@@ -384,7 +384,16 @@ function fightTick () {
   const d = dist(t)
   if (d > 24) return endFight()
   if (S.mode === 'devriye' && S.patrol && t.position.distanceTo(S.patrol.center) > S.patrol.radius + 8) return endFight()
-  if (bot.pathfinder.goal?.entity !== t) bot.pathfinder.setGoal(new GoalFollow(t, 1.5), true)
+  if (S.shooting) return true
+  const bow = hasBowAndArrows()
+  // Yayı varsa mesafeyi korur, yoksa yanına koşar
+  const keep = bow && t.name !== 'creeper' ? 7 : 1.5
+  if (bot.pathfinder.goal?.entity !== t || bot.pathfinder.goal?.rangeSq !== keep * keep) bot.pathfinder.setGoal(new GoalFollow(t, keep), true)
+  if (bow && d > 5 && d < 24 && !S.eating && Date.now() - (S.lastShot || 0) > 1600) { shootAt(t); return true }
+  // Okçuya yaklaşırken kalkanı kaldır, vuracağı zaman indir
+  const ranged = RANGED_MOBS.has(t.name) && bot.inventory.slots[45]?.name === 'shield'
+  if (ranged && d > 3.5 && !S.shieldUp) { bot.activateItem(true); S.shieldUp = true }
+  if (S.shieldUp && (d <= 3.5 || !ranged)) { bot.deactivateItem(); S.shieldUp = false }
   // İnsanlar her vuruşu aynı ritimde yapmaz: bekleme süresi hafif rastgele
   if (d < 3.2 && !S.eating && Date.now() - S.lastAttack > rand(600, 800)) {
     bot.lookAt(t.position.offset(0, t.height * 0.8, 0), true)
@@ -394,7 +403,41 @@ function fightTick () {
   return true
 }
 
+const RANGED_MOBS = new Set(['skeleton', 'stray', 'bogged', 'pillager', 'blaze', 'witch'])
+
+function hasBowAndArrows () {
+  return bot.inventory.items().some(i => i.name === 'bow') &&
+    bot.inventory.items().some(i => i.name === 'arrow' || i.name === 'spectral_arrow' || i.name === 'tipped_arrow')
+}
+
+// Yayı ger, hedefe ok düşüşünü hesaba katarak biraz yukarı nişan al, bırak
+async function shootAt (t) {
+  S.shooting = true
+  S.lastShot = Date.now()
+  try {
+    if (S.shieldUp) { bot.deactivateItem(); S.shieldUp = false }
+    const bowItem = bot.inventory.items().find(i => i.name === 'bow')
+    await bot.equip(bowItem, 'hand')
+    bot.activateItem()
+    const start = Date.now()
+    while (Date.now() - start < 1000) { // tam gerilme ~1 sn, bu arada hedefi takip et
+      if (!bot.entities[t.id]) break
+      const d = dist(t)
+      await bot.lookAt(t.position.offset(0, t.height * 0.6 + d * d * 0.0016, 0), true)
+      await wait(100)
+    }
+    bot.deactivateItem()
+    log('Ok attım:', t.name)
+  } catch (e) {
+    log('Ok atamadım:', e.message)
+  } finally {
+    S.shooting = false
+    await equipWeapon()
+  }
+}
+
 function endFight () {
+  if (S.shieldUp) { bot.deactivateItem(); S.shieldUp = false }
   S.target = null
   resume()
   return false
@@ -694,7 +737,8 @@ async function afterRespawn () {
 // ---------- Eşya verme ----------
 function isKeepItem (item) {
   return WEAPONS.includes(item.name) || item.name.endsWith('_pickaxe') || item.name.endsWith('_shovel') ||
-    item.name === 'shield' || ARMOR_SLOTS.some(a => item.name.endsWith(a.suffix)) ||
+    item.name === 'shield' || item.name === 'bow' || item.name.endsWith('arrow') || item.name === 'torch' ||
+    ARMOR_SLOTS.some(a => item.name.endsWith(a.suffix)) ||
     (bot.registry.foodsByName[item.name] && !BAD_FOOD.has(item.name))
 }
 
