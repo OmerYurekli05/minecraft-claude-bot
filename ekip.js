@@ -144,7 +144,7 @@ function createEkip ({ say, log, config, prefix, getBot, getHome }) {
   // Bekçileri köyün etrafına eşit aralıklı bölgelere dağıt (saat kadranı gibi)
   function assignGuards () {
     if (!village) return []
-    const guards = [...members.values()].filter(m => m.role === 'bekci')
+    const guards = [...members.values()].filter(m => m.role === 'bekci' && !m.dismissed)
     const c = village.center
     const r = village.radius
     guards.forEach((m, i) => {
@@ -190,6 +190,9 @@ function createEkip ({ say, log, config, prefix, getBot, getHome }) {
         break
       case 'needtool':
         announce('tool_' + m.name, `${m.name} kazma istiyor (${msg.block}). Biri kazma atabilir mi?`, 10 * 60000)
+        break
+      case 'full':
+        announce('full_' + m.name, `${m.name}'in çantası doldu. Yakına sandık koyun ya da "bot ekip ver" deyin.`, 10 * 60000)
         break
       case 'hungry':
         announce('hungry_' + m.name, `${m.name} çok aç, ona biraz yemek atın.`, 10 * 60000)
