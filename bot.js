@@ -26,6 +26,9 @@ if (!config.host || config.host === 'SUNUCU_IP') {
   console.log(`Sunucu adresi girilmemiş. ${CONFIG_PATH} dosyasındaki "host" alanına sunucunun IP adresini yaz.`)
   process.exit(1)
 }
+// Güvenlik ayarları: varsayılan KAPALI. config.json'da true yapılmadıkça botlar ağaç kesmez, sandık açmaz.
+const ALLOW_WOOD = config.odunKes === true
+const ALLOW_CHEST = config.sandikKullan === true
 
 const { GoalNear, GoalNearXZ, GoalFollow, GoalBlock, GoalInvert, GoalLookAtBlock } = goals
 
@@ -65,8 +68,16 @@ const PROTECTED_PATTERNS = [
   'lantern', 'torch', 'sign', 'shulker_box', 'quartz', 'polished_', 'smooth_', 'chiseled_', 'hopper',
   'anvil', 'beacon', 'enchanting_table', 'jukebox', 'note_block', 'rail', 'ladder', 'trapdoor', 'stripped_',
   'bell', 'composter', 'lectern', 'smoker', 'blast_furnace', 'cartography_table', 'fletching_table',
-  'grindstone', 'loom', 'smithing_table', 'stonecutter', 'cauldron', 'farmland', 'hay_block', 'path'
+  'grindstone', 'loom', 'smithing_table', 'stonecutter', 'cauldron', 'farmland', 'hay_block', 'path',
+  // Ev duvarlarında sık kullanılan ham malzemeler: yol açarken bunları da delmesin
+  '_log', '_wood', '_stem', '_hyphae', 'cobblestone', 'mossy_', 'cut_', 'tiles', 'packed_mud', 'mud_brick',
+  'iron_block', 'gold_block', 'diamond_block', 'emerald_block', 'lapis_block', 'copper_block', 'coal_block',
+  'redstone_block', 'bamboo_block', 'bamboo_mosaic', 'sandstone', 'purpur', 'prismarine', 'end_stone_brick',
+  'banner', 'flower_pot', 'item_frame', 'painting', 'campfire', 'candle', 'scaffolding', 'chain', 'bars', 'pane'
 ]
+// Ağaç kütüğünün altında olabilecek doğal zeminler
+const TREE_GROUND = new Set(['dirt', 'grass_block', 'podzol', 'coarse_dirt', 'rooted_dirt', 'moss_block', 'mycelium',
+  'mud', 'muddy_mangrove_roots', 'mangrove_roots', 'snow_block', 'farmland', 'dirt_path'])
 
 const ORES = {
   komur: ['coal_ore', 'deepslate_coal_ore'],
@@ -245,6 +256,8 @@ function createBot () {
     for (const b of bot.registry.blocksArray) {
       if (PROTECTED_PATTERNS.some(p => b.name.includes(p))) digMoves.blocksCantBreak.add(b.id)
     }
+    // Köy, ev ve depo çevresinde yol açarken hiçbir blok kırma
+    digMoves.exclusionAreasBreak.push((block) => inNoDigZone(block.position) ? 100 : 0)
     bot.pathfinder.setMovements(safeMoves)
 
     if (WORKER) {
@@ -695,7 +708,7 @@ function lifeTick () {
   const logs = countItems(n => n.endsWith('_log'))
   const hasPick = bot.inventory.items().some(i => i.name.endsWith('_pickaxe'))
   const options = []
-  if (logs < 16) options.push(['odun', 3])
+  if (ALLOW_WOOD && logs < 16) options.push(['odun', 3])
   if (!hasPick) options.push(['kazma', logs >= 3 ? 5 : 0])
   if (bot.findBlock({ matching: bot.registry.blocksByName.farmland.id, maxDistance: 16 })) options.push(['tarla', 2])
   const friend = bot.nearestEntity(e => e.type === 'player' && !e.username?.startsWith(WORKER_PREFIX) && dist(e) < 40 && dist(e) > 6)
@@ -920,9 +933,66 @@ async function gotoTimeout (goal, ms) {
   } finally { clearTimeout(timer) }
 }
 
+// ---------- Yapıları koruma ----------
+// Köy (şeften gelir), ev ve depo çevresi kazı yasağı bölgesidir: burada hiçbir blok hedef alınmaz, yol açarken de kırılmaz.
+function noDigZones () {
+  const zones = []
+  const village = WORKER ? S.village : (ekip && ekip.getVillage())
+  if (village && village.center) zones.push({ c: village.center, r: (village.radius || 24) + 20 })
+  if (S.home) zones.push({ c: S.home, r: 32 })
+  if (S.depot) zones.push({ c: S.depot, r: 16 })
+  return zones
+}
+function inNoDigZone (p) {
+  for (const z of noDigZones()) {
+    if (Math.hypot(p.x - z.c.x, p.z - z.c.z) <= z.r) return true
+  }
+  return false
+}
+
+// Gerçek ağaç mı, ev duvarı/direği mi? Hepsi sağlanmalı:
+//  - kütük dik (axis y), kazı yasağı bölgesinde değil
+//  - aynı kütük sütununun altında toprak/çim var
+//  - sütunun tepesinde oyuncunun koymadığı (persistent=false) doğal yaprak var
+//  - sütunun dibinin yanında tahta, cam, kapı gibi oyuncu yapımı blok yok
+// Kesmeye başladığımız ağaçların sütunları: alt kütük kesilince üsttekiler de ağaç sayılmaya devam etsin
+const approvedTrees = new Set()
 function isNaturalLog (pos) {
-  // Etrafında yaprak varsa gerçek ağaçtır, ev duvarı değildir
-  return !!bot.findBlock({ point: pos, maxDistance: 5, matching: b => b.name.endsWith('_leaves') })
+  const b = bot.blockAt(pos)
+  if (!b || inNoDigZone(pos)) return false
+  const key = `${pos.x},${pos.z}`
+  if (approvedTrees.has(key)) return true
+  if (!isNaturalTreeColumn(pos, b)) return false
+  if (approvedTrees.size > 300) approvedTrees.clear()
+  approvedTrees.add(key)
+  return true
+}
+
+function isNaturalTreeColumn (pos, b) {
+  const props = b.getProperties()
+  if (props.axis && props.axis !== 'y') return false
+  const sameKind = (x) => x && x.name === b.name
+  let bottom = pos.clone()
+  for (let i = 0; i < 32 && sameKind(bot.blockAt(bottom.offset(0, -1, 0))); i++) bottom = bottom.offset(0, -1, 0)
+  const ground = bot.blockAt(bottom.offset(0, -1, 0))
+  if (!ground || !TREE_GROUND.has(ground.name)) return false
+  let top = pos.clone()
+  for (let i = 0; i < 32 && sameKind(bot.blockAt(top.offset(0, 1, 0))); i++) top = top.offset(0, 1, 0)
+  const naturalLeaf = bot.findBlock({
+    point: top,
+    maxDistance: 3,
+    matching: (x) => x && x.name.endsWith('_leaves') && x.getProperties().persistent === false
+  })
+  if (!naturalLeaf) return false
+  for (let dx = -2; dx <= 2; dx++) {
+    for (let dz = -2; dz <= 2; dz++) {
+      for (let dy = 0; dy <= 2; dy++) {
+        const n = bot.blockAt(bottom.offset(dx, dy, dz))
+        if (n && n.name !== b.name && PROTECTED_PATTERNS.some(p => n.name.includes(p)) && !n.name.endsWith('_log')) return false
+      }
+    }
+  }
+  return true
 }
 
 async function collectDrops (pos, radius = 5) {
@@ -937,6 +1007,7 @@ async function collectDrops (pos, radius = 5) {
 
 // quiet: kendi kararıyla yapılan işlerde chat'i doldurmasın
 async function runJob (kind, blockNames, count, label, quiet = false) {
+  if (kind === 'odun' && !ALLOW_WOOD) { log('Odun kesmek kapalı (config: odunKes)'); return 0 }
   const ids = blockNames.map(n => bot.registry.blocksByName[n]?.id).filter(x => x != null)
   S.mode = 'is'
   S.target = null
@@ -947,11 +1018,12 @@ async function runJob (kind, blockNames, count, label, quiet = false) {
 
   while (S.job === job && job.done < count) {
     if (S.target || S.fleeing || S.retreating || S.busy || S.eating || bot.isSleeping) { await wait(500); continue }
-    const positions = bot.findBlocks({ matching: ids, maxDistance: 48, count: 60 })
-    const pos = positions.find(p => !failed.has(p.toString()) && (kind !== 'odun' || isNaturalLog(p)))
-    if (!pos) { if (!quiet) say(`Etrafta başka ${label} bulamadım.`); break }
+    const positions = bot.findBlocks({ matching: ids, maxDistance: 48, count: 80 })
+    const pos = positions.find(p => !failed.has(p.toString()) && !inNoDigZone(p) && (kind !== 'odun' || isNaturalLog(p)))
+    if (!pos) { if (!quiet) say(`Etrafta başka ${label} bulamadım (köyün ve evin yakınına dokunmuyorum).`); break }
     try {
-      bot.pathfinder.setMovements(digMoves)
+      // Oduncu ağaca giderken hiçbir şey kırmaz; madenci sadece korunmayan, yasak bölge dışındaki blokları kırar
+      bot.pathfinder.setMovements(kind === 'odun' ? safeMoves : digMoves)
       await gotoTimeout(new GoalLookAtBlock(pos, bot.world), 45000)
       if (S.job !== job) break
       const b = bot.blockAt(pos)
@@ -1043,6 +1115,7 @@ async function maybePlaceTorch () {
 
 // Depodaki sandık/varilden işine yarayan eşyayı alır (aç işçi yemek, kazmasız madenci kazma)
 async function withdrawFromChest (pred, max = 64) {
+  if (!ALLOW_CHEST) return 0 // sandık erişimi kapalı (config: sandikKullan)
   if (S.job) return 0 // başka iş varken bölme
   const block = depotChest()
   if (!block || block.position.distanceTo(bot.entity.position) > 96) return 0
@@ -1314,6 +1387,7 @@ function applyRole (role, args = {}) {
 
 // Envanter dolunca depodaki sandığa/varile alet, zırh ve yemek dışındakileri bırakır
 async function depositToChest () {
+  if (!ALLOW_CHEST) return false // sandık erişimi kapalı (config: sandikKullan)
   const block = depotChest()
   if (!block || block.position.distanceTo(bot.entity.position) > 128) return false
   const prevMode = modeToRestore()
@@ -1358,6 +1432,7 @@ async function workLoopTick () {
       return
     }
     if (S.role === 'oduncu') {
+      if (!ALLOW_WOOD) { report('nowood'); applyRole('gezgin', {}); return } // odun kesmek kapalı: gezgin ol
       const done = await runJob('odun', logNames(), S.roleArgs.count || 16, 'odun', true)
       if (!done) await wait(30000) // yakında ağaç yok, gezinip tekrar bakar
     } else if (S.role === 'madenci') {
@@ -1491,6 +1566,7 @@ function onOrder (msg) {
     return
   }
   if (msg.type === 'depot') { S.depot = msg.pos ? v3(msg.pos) : null; return }
+  if (msg.type === 'village') { S.village = msg.village || null; return } // kazı yasağı bölgesi için
   if (!bot || !bot.entity) { if (msg.type === 'role') { S.role = msg.role; S.roleArgs = msg.args || {} } return }
   if (msg.type === 'role') return applyRole(msg.role, msg.args || {})
   if (msg.type === 'goto') {
@@ -1563,8 +1639,8 @@ function onChat (username, message) {
   if (cmd === 'yardım' || cmd === 'yardim') {
     say('Hareket: bot gel | takip | gez | yaşa | dur | nerdesin | zıpla', true)
     say('Koruma: bot koru (seni korur) | bot burayı koru [yarıçap] (devriye)', true)
-    say('İş: bot odun kes [sayı] | bot demir bul [sayı] | bot kazma yap | bot tarla [yarıçap]', true)
-    say('Ev: bot ev burası | bot eve git | bot depo burası (ortak sandık). Diğer: bot ver | hepsini ver | envanter | saat | hava | espri', true)
+    say(`İş: ${ALLOW_WOOD ? 'bot odun kes [sayı] | ' : ''}bot demir bul [sayı] | bot kazma yap | bot tarla [yarıçap]`, true)
+    say(`Ev: bot ev burası | bot eve git${ALLOW_CHEST ? ' | bot depo burası (ortak sandık)' : ''}. Diğer: bot ver | hepsini ver | envanter | saat | hava | espri`, true)
     say('Ekip: bot ekip kur [5-10] | ekip ekle [sayı] [meslek] | ekip durum | ekip köy koru [yarıçap] | ekip yardım', true)
   } else if (cmd === 'gel') {
     if (!player) return say(farText())
@@ -1618,6 +1694,7 @@ function onChat (username, message) {
     say(`Tamam, evim artık burası (${S.home.x} ${S.home.y} ${S.home.z}). Akşamları buraya dönerim.`)
     if (ekip) ekip.setHome(S.home)
   } else if (cmd === 'depo burası' || cmd === 'depo burasi') {
+    if (!ALLOW_CHEST) return say('Sandık kullanmam kapalı, hiçbir sandığa dokunmuyoruz. Açmak için config.json\'da "sandikKullan": true yapın.')
     S.depot = (player || bot.entity).position.floored()
     const ch = depotChest()
     say(ch ? `Tamam, depo burası (${S.depot.x} ${S.depot.y} ${S.depot.z}). Ekip fazlalıkları buraya bırakacak, yemeği buradan alacak.`
@@ -1664,6 +1741,7 @@ function onChat (username, message) {
     runFarm(center, r)
   } else if (parts[0] === 'odun') {
     // bot odun kes [sayı]
+    if (!ALLOW_WOOD) return say('Odun kesmem kapalı (yapılara zarar vermeyeyim diye). Açmak için config.json\'da "odunKes": true yapın.')
     const n = Math.min(64, parseInt(parts[2]) || 10)
     stopJob()
     runJob('odun', logNames(), n, 'odun')

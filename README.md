@@ -24,6 +24,21 @@ npm install
 
 İstersen `"home": { "x": 0, "y": 64, "z": 0 }` ve `"depot": { ... }` ekleyerek evini ve deposunu baştan verebilirsin.
 
+### Yapıları koruma ayarları
+
+Varsayılan olarak botlar **hiç ağaç kesmez ve hiçbir sandığa dokunmaz**:
+
+| Ayar | Varsayılan | Ne yapar |
+|---|---|---|
+| `"odunKes"` | `false` | `true` olursa oduncu mesleği, `bot odun kes` ve madencinin kazma için odun toplaması açılır |
+| `"sandikKullan"` | `false` | `true` olursa `bot depo burası` ile belirlenen sandıklara eşya bırakıp oradan yemek/kazma alırlar |
+
+Bu ayarlar açık olsa bile:
+
+- Köy (yarıçap + 20 blok), ev (32 blok) ve depo (16 blok) çevresinde hiçbir blok kırılmaz.
+- Botlar yol açarken kütük, kırık taş, tahta, cam gibi ev malzemelerini kırmaz.
+- Bir kütük ancak gerçek ağaçsa kesilir. Gerçek ağaç şu demek: kütük dik duruyor, altında toprak var, tepesinde oyuncunun koymadığı doğal yaprak var, dibinin yanında oyuncu yapımı blok yok.
+
 ## Çalıştırma
 
 ```bash

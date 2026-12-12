@@ -52,6 +52,11 @@ const T = {
 }
 
 function createEkip ({ say, log, config, prefix, getBot, getHome, getDepot, onAlarm }) {
+  // Güvenlik ayarları (varsayılan kapalı): odun kesme ve sandık kullanma
+  const ALLOW_WOOD = !!(config && config.odunKes === true)
+  const ALLOW_CHEST = !!(config && config.sandikKullan === true)
+  // Odun kapalıysa varsayılan kadroda oduncu yok
+  const plan = ALLOW_WOOD ? PLAN : PLAN.map(r => r === 'oduncu' ? 'bekci' : r)
   const members = new Map() // name -> member
   let village = null // { center: {x,y,z}, radius }
   let depot = null
@@ -263,7 +268,7 @@ function createEkip ({ say, log, config, prefix, getBot, getHome, getDepot, onAl
     if (!village) return
     const workers = list().filter(m => ['oduncu', 'madenci'].includes(baseRole(m)))
     const c = village.center
-    const ring = village.radius + 28
+    const ring = village.radius + 40 // kazı yasağı bölgesinin (yarıçap+20) dışında
     workers.forEach((m, i) => {
       const a = (2 * Math.PI * i) / Math.max(1, workers.length) + Math.PI / 8
       const zone = { x: Math.round(c.x + Math.cos(a) * ring), y: c.y, z: Math.round(c.z + Math.sin(a) * ring) }
@@ -273,6 +278,7 @@ function createEkip ({ say, log, config, prefix, getBot, getHome, getDepot, onAl
   }
 
   function reorganize () {
+    if (village) for (const m of list()) order(m, { type: 'village', village }) // köy değiştiyse kazı yasağı bölgesi de değişsin
     assignGuards()
     assignZones()
     scheduleSave()
@@ -301,6 +307,7 @@ function createEkip ({ say, log, config, prefix, getBot, getHome, getDepot, onAl
         m.farNoted = false
         log(`${m.name} sunucuya girdi (${m.role}).`)
         if (depot) order(m, { type: 'depot', pos: depot })
+        if (village) order(m, { type: 'village', village })
         order(m, { type: 'role', role: m.role, args: m.args })
         break
       case 'status': m.status = { ...msg, at: Date.now() }; m.online = true; break
@@ -319,9 +326,16 @@ function createEkip ({ say, log, config, prefix, getBot, getHome, getDepot, onAl
         if (!supplyTool(m)) announce('tool_' + m.name, `${m.name} kazma istiyor. Biri kazma atabilir ya da depoya koyabilir mi?`, 10 * 60000)
         break
       case 'full':
-        announce('full_' + m.name, depot
-          ? `${m.name}'in çantası doldu ama depo sandığı dolu ya da ulaşılamıyor.`
-          : `${m.name}'in çantası doldu. Bir sandık koyup "bot depo burası" deyin.`, 10 * 60000)
+        announce('full_' + m.name, !ALLOW_CHEST
+          ? `${m.name}'in çantası doldu. Topladıklarını almak için "${m.name.toLowerCase()} ver" ya da "bot ekip ver" deyin.`
+          : depot
+            ? `${m.name}'in çantası doldu ama depo sandığı dolu ya da ulaşılamıyor.`
+            : `${m.name}'in çantası doldu. Bir sandık koyup "bot depo burası" deyin.`, 10 * 60000)
+        break
+      case 'nowood':
+        decide(`${m.name} oduncu olamaz (odun kesmek kapalı), gezgin yaptım.`, 'nowood_' + m.name, 60 * 60000)
+        m.role = 'gezgin'
+        m.args = {}
         break
       case 'hungry':
         m.hungryAt = Date.now()
@@ -387,7 +401,7 @@ function createEkip ({ say, log, config, prefix, getBot, getHome, getDepot, onAl
     let donor = findDonor(m, 'kazma', 2)
     let what = 'kazma'
     let count = 1
-    if (!donor) { donor = findDonor(m, 'odun', 6); what = 'odun'; count = 4 }
+    if (!donor && ALLOW_WOOD) { donor = findDonor(m, 'odun', 6); what = 'odun'; count = 4 }
     if (!donor || !canShare('tool_' + m.name)) return false
     order(m, { type: 'receive', ms: 30000 })
     order(donor, { type: 'share', to: m.name, what, count })
@@ -575,7 +589,7 @@ function createEkip ({ say, log, config, prefix, getBot, getHome, getDepot, onAl
       const m = free(['gezgin', 'oduncu', 'madenci'])
       if (m && autoSetRole(m, 'ciftci', argsFor('ciftci', {}), 'ekipte yemek azaldı')) return reorganize()
     }
-    if ((inv.odun || 0) < 6 && count('oduncu') === 0 && count('madenci') > 0) {
+    if (ALLOW_WOOD && (inv.odun || 0) < 6 && count('oduncu') === 0 && count('madenci') > 0) {
       const m = free(['gezgin']) || (count('bekci') > 2 ? free(['bekci']) : null)
       if (m && autoSetRole(m, 'oduncu', argsFor('oduncu', {}), 'odun bitti, madencilerin kazmaya ihtiyacı var')) return reorganize()
     }
@@ -750,7 +764,7 @@ function createEkip ({ say, log, config, prefix, getBot, getHome, getDepot, onAl
       if (!village && here) village = { center: here, radius: 24 }
       const added = []
       for (let i = 0; i < n; i++) {
-        const role = PLAN[(members.size) % PLAN.length]
+        const role = plan[(members.size) % plan.length]
         const m = spawn(role, argsFor(role, { owner: username }))
         if (m) added.push(m)
       }
@@ -768,6 +782,7 @@ function createEkip ({ say, log, config, prefix, getBot, getHome, getDepot, onAl
         if (!isNaN(parseInt(a))) count = parseInt(a)
         else if (ROLE_ALIASES[a]) role = ROLE_ALIASES[a]
       }
+      if (role === 'oduncu' && !ALLOW_WOOD) return say('Odun kesmek kapalı, oduncu eklemiyorum. Açmak için config.json\'da "odunKes": true yapın.')
       count = Math.min(count, MAX - members.size)
       if (count <= 0) return say(`Ekip dolu (${members.size}/${MAX}). Önce birini çıkar.`)
       if (role === 'bekci' && !village && here) village = { center: here, radius: 24 }
@@ -874,6 +889,7 @@ function createEkip ({ say, log, config, prefix, getBot, getHome, getDepot, onAl
       const targets = findTargets(args[1])
       const role = ROLE_ALIASES[args[2]]
       if (!targets.length || !role) return say('Kullanım: bot ekip görev [isim|meslek|hepsi] [bekçi|oduncu|madenci|çiftçi|muhafız|gezgin]')
+      if (role === 'oduncu' && !ALLOW_WOOD) return say('Odun kesmek kapalı, kimseyi oduncu yapmıyorum. Açmak için config.json\'da "odunKes": true yapın.')
       if (role === 'bekci' && !village && here) village = { center: here, radius: 24 }
       for (const m of targets) userSetRole(m, role, argsFor(role, { owner: username, center: here, ore: ORE_WORDS[args[3]] }))
       reorganize()
@@ -896,7 +912,7 @@ function createEkip ({ say, log, config, prefix, getBot, getHome, getDepot, onAl
     }
     if (sub === 'işe' || sub === 'ise' || sub === 'devam') {
       list().forEach((m, i) => {
-        const role = PLAN[i % PLAN.length]
+        const role = plan[i % plan.length]
         userSetRole(m, role, argsFor(role, { owner: username, center: here }), false)
       })
       reorganize()
