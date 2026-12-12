@@ -63,7 +63,7 @@ bir süreçte çalışır, chat'e yazmaz (spam olmasın diye), sadece Claude'dan
 | `bot ekip ekle [sayı] [meslek]` | Belli meslekte yeni bot ekler (`bot ekip ekle 2 bekçi`) |
 | `bot ekip çıkar [isim\|meslek\|hepsi]` | Bot(lar)ı ekipten çıkarır |
 | `bot ekip dağıt` | Bütün ekibi kapatır |
-| `bot ekip durum` | Herkesin mesleği, canı, açlığı, ne yaptığı |
+| `bot ekip durum` | Herkesin mesleği, canı, açlığı, ne yaptığı; köyden uzaktaysa köye kaç blok kaldığı |
 | `bot ekip rapor` | Ekibin çantalarındaki odun/taş/maden/ekin toplamı, şimdiye kadar kırılanlar ve kadro |
 | `bot ekip görev [kim] [meslek] [maden]` | Meslek değiştirir (`bot ekip görev claude_2 madenci demir`, `bot ekip görev oduncu bekçi`) |
 | `bot ekip köy burası [yarıçap]` | Köy merkezini senin olduğun yer yapar |
@@ -105,7 +105,9 @@ Her kararı `bot ekip şef` ile sorabilirsin. Senin `ekip görev` ya da isimle v
 - **Takılma:** 3 dakika kıpırdamayan ve işi ilerlemeyen botu köye çağırır (ekin bekleyen çiftçi hariç). Üçüncü seferde süreci yeniden başlatır.
 - **Uyku:** Bir oyuncu yatağa girince ekibi de yatırmaya çalışır ki gece atlanabilsin. Her bot farklı bir boş yatağa yönelir. Yatağı olmayan bot kalırsa sunucuda `/gamerule playersSleepingPercentage 50` gerekebilir.
 - **Sabah brifingi:** Her sabah dün toplananları ve günün kadrosunu söyler.
+- **Uzakta doğma:** Ekip botları dünyanın doğuş noktasında girer. Köy 150 bloktan uzaktaysa şef bunu duyurur ve `/tp Claude_1 Claude` gibi ışınlama komutunu önerir (op yetkisi gerekir). Işınlanmazlarsa köye yürürler ama uzun yolda silahsız oldukları için ölebilirler.
 - **Bakım:** Ölen bot eşyalarını almaya gider ve işine döner. Çöken bot 15 sn sonra yeniden açılır (en fazla 5 kez). Botlar sunucuya 5 sn arayla girer (sunucu hızlı bağlantıları atabiliyor). En fazla 10 bot.
+- **Kötü bağlantı:** Bağlantı sürekli kısa sürede koparsa yeniden bağlanma beklemesi 10 sn'den 2 dakikaya kadar uzar. Claude her yeniden girişte selam vermez.
 
 Geçici görevler öncelik sırasıyla üst üste biner (gece < alarm/nöbet devri < uyku < dinlenme). Hangisi biterse bot bir alttakine, en sonunda asıl mesleğine döner. Örneğin gece alarmı bitince işçi oduncu olarak değil, gece nöbetçisi olarak devam eder.
 

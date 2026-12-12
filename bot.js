@@ -249,7 +249,7 @@ function createBot () {
 
     if (WORKER) {
       report('spawn')
-      if (S.role) setTimeout(() => applyRole(S.role, S.roleArgs), 1500)
+      // Meslek emri şeften 'spawn' bildirimine cevap olarak gelir (iki kez uygulanmasın)
     } else if (!conn.greeted || Date.now() - conn.lastEnd > 5 * 60000) {
       // Sadece ilk girişte ya da 5 dakikadan uzun bir aradan sonra selam ver
       conn.greeted = true
@@ -588,6 +588,25 @@ function modeTick (owner) {
 
   // Gezme / devriye
   const moving = bot.pathfinder.isMoving()
+  // Devriye bölgesi çok uzaktaysa (ör. ekip botu dünyanın doğuş noktasında girdiyse) önce oraya yürü.
+  // Uzun yolda pathfinder parça parça yol bulur; 20 sn'lik "takıldı" sınırı burada uygulanmaz.
+  if (S.mode === 'devriye' && S.patrol) {
+    const c = S.patrol.center
+    const far = Math.hypot(bot.entity.position.x - c.x, bot.entity.position.z - c.z) > S.patrol.radius + 24
+    if (far) {
+      // Yol hesabı birkaç saniye sürer (bu sırada isMoving false). Hedefi sadece hiç başlamadıysa,
+      // 15 sn kıpırdamadıysa (kısmi yolun sonuna geldi) ya da 2 dakikada bir yeniden ver.
+      const idle = !moving && now - S.moveStarted > 15000
+      if (!S.travelling || idle || now - S.moveStarted > 120000) {
+        S.travelling = true
+        bot.pathfinder.setMovements(safeMoves)
+        bot.pathfinder.setGoal(new GoalNearXZ(c.x, c.z, Math.max(4, Math.floor(S.patrol.radius / 2))))
+        S.moveStarted = now
+      }
+      return
+    }
+    if (S.travelling) { S.travelling = false; bot.pathfinder.setGoal(null) }
+  }
   if (moving && now - S.moveStarted > 20000) bot.pathfinder.setGoal(null) // takıldı
   if (!moving && now > S.nextWander) {
     let center = bot.entity.position
@@ -1131,6 +1150,18 @@ async function harvestOnce (radius) {
   }
 }
 
+// Uzak bir noktaya parça parça yürür (her deneme 90 sn). İptal edilirse ya da 10 denemede varamazsa bırakır.
+async function travelTo (center, range, stillWanted) {
+  for (let i = 0; i < 10 && stillWanted(); i++) {
+    const d = Math.hypot(bot.entity.position.x - center.x, bot.entity.position.z - center.z)
+    if (d <= range) return true
+    if (S.target || S.fleeing || S.retreating || bot.isSleeping) { await wait(2000); i--; continue }
+    bot.pathfinder.setMovements(safeMoves)
+    await gotoTimeout(new GoalNearXZ(center.x, center.z, Math.max(3, range - 4)), 90000).catch(() => {})
+  }
+  return Math.hypot(bot.entity.position.x - center.x, bot.entity.position.z - center.z) <= range
+}
+
 async function runFarm (center, radius) {
   S.mode = 'is'
   S.target = null
@@ -1141,6 +1172,8 @@ async function runFarm (center, radius) {
   const failed = new Set()
   say(`Tamam, buranın ${radius} blok çevresindeki tarlaya bakıyorum. Durdurmak için "bot dur".`)
   let idleSaid = false
+  // Tarla uzaktaysa (ör. ekip botu doğuş noktasında girdiyse) önce oraya yürü
+  await travelTo(center, radius + 8, () => S.job === job)
 
   while (S.job === job) {
     if (S.target || S.fleeing || S.retreating || S.busy || S.eating || bot.isSleeping) { await wait(500); continue }
@@ -1485,6 +1518,12 @@ function onOrderSafe (msg) {
   onOrder(msg)
 }
 
+// Oyuncu görüş mesafesinde değilse: nerede olduğumu da söyle ki bana gelebilsin
+function farText () {
+  const p = bot.entity.position
+  return `Seni göremiyorum, çok uzaktasın. Ben ${Math.round(p.x)} ${Math.round(p.y)} ${Math.round(p.z)} civarındayım.`
+}
+
 // ---------- Chat (sadece şef) ----------
 function onChat (username, message) {
   if (username === bot.username || username.startsWith(WORKER_PREFIX)) return
@@ -1528,21 +1567,21 @@ function onChat (username, message) {
     say('Ev: bot ev burası | bot eve git | bot depo burası (ortak sandık). Diğer: bot ver | hepsini ver | envanter | saat | hava | espri', true)
     say('Ekip: bot ekip kur [5-10] | ekip ekle [sayı] [meslek] | ekip durum | ekip köy koru [yarıçap] | ekip yardım', true)
   } else if (cmd === 'gel') {
-    if (!player) return say('Seni göremiyorum, çok uzaktasın.')
+    if (!player) return say(farText())
     stopJob()
     S.mode = 'dur'
     bot.pathfinder.setMovements(safeMoves)
     bot.pathfinder.setGoal(new GoalNear(player.position.x, player.position.y, player.position.z, 1))
     say(pick(['Geliyorum!', 'Tamam, geliyorum.', 'Hemen!']))
   } else if (cmd === 'takip' || cmd === 'takip et') {
-    if (!player) return say('Seni göremiyorum, çok uzaktasın.')
+    if (!player) return say(farText())
     stopJob()
     S.mode = 'takip'
     S.owner = username
     resume()
     say(`Seni takip ediyorum ${username}.`)
   } else if (cmd === 'koru' || cmd === 'beni koru') {
-    if (!player) return say('Seni göremiyorum, çok uzaktasın.')
+    if (!player) return say(farText())
     stopJob()
     S.mode = 'koru'
     S.owner = username

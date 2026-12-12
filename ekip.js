@@ -297,6 +297,8 @@ function createEkip ({ say, log, config, prefix, getBot, getHome, getDepot, onAl
       case 'spawn':
         m.online = true
         m.restarts = 0 // sağlıklı girdi; çökme sayacını sıfırla
+        m.lastRoleChange = Date.now() // yeni gelen bota ilk 5 dakika otomatik meslek değişikliği yapma
+        m.farNoted = false
         log(`${m.name} sunucuya girdi (${m.role}).`)
         if (depot) order(m, { type: 'depot', pos: depot })
         order(m, { type: 'role', role: m.role, args: m.args })
@@ -309,6 +311,7 @@ function createEkip ({ say, log, config, prefix, getBot, getHome, getDepot, onAl
         sendHelp(m, msg.pos, 'yaralı')
         break
       case 'dead':
+        m.status = null // ölümden önceki can bilgisiyle (ör. can 3) dinlenme kararı verilmesin; yeni durum gelene kadar bekle
         decide(`${m.name} öldü. Eşyalarını alıp işine dönecek.`, 'dead_' + m.name, 60000)
         break
       case 'needtool':
@@ -565,8 +568,10 @@ function createEkip ({ say, log, config, prefix, getBot, getHome, getDepot, onAl
       const m = free(['gezgin', 'oduncu', 'madenci'])
       if (m && autoSetRole(m, 'bekci', argsFor('bekci', {}), 'köy korumasız kaldı')) return reorganize()
     }
+    // Yeni botların çantası doğal olarak boştur; "yemek az" demek için gerçekten acıkan biri olmalı
     const hungry = all.filter(m => m.status && m.status.food <= 12 && !(m.status.inv && m.status.inv.yemek)).length
-    if (village && count('ciftci') === 0 && (hungry >= 2 || (inv.yemek || 0) < all.length * 2)) {
+    const gettingHungry = all.some(m => m.status && m.status.food <= 14)
+    if (village && count('ciftci') === 0 && (hungry >= 2 || ((inv.yemek || 0) < all.length * 2 && gettingHungry))) {
       const m = free(['gezgin', 'oduncu', 'madenci'])
       if (m && autoSetRole(m, 'ciftci', argsFor('ciftci', {}), 'ekipte yemek azaldı')) return reorganize()
     }
@@ -627,6 +632,20 @@ function createEkip ({ say, log, config, prefix, getBot, getHome, getDepot, onAl
     wasNight = night
   }
 
+  // Ekip botları dünyanın doğuş noktasında girer; köy çok uzaktaysa bunu bir kere duyur ve ışınlama öner
+  function farTick () {
+    if (!village) return
+    const far = list().filter(m => m.online && m.status && !m.farNoted && d2(m.status.pos, village.center) > 150)
+    if (!far.length) return
+    const dist = Math.round(d2(far[0].status.pos, village.center))
+    const leader = getBot()?.username || 'Claude'
+    const tp = far.map(m => `/tp ${m.name} ${leader}`).join(' , ')
+    if (announce('far', `${far.map(m => m.name).join(', ')} doğuş noktasında girdi, köy ~${dist} blok uzakta. Yürüyerek geliyorlar; hızlı gelsinler derseniz: ${tp}`.slice(0, 250), 0)) {
+      far.forEach(m => { m.farNoted = true })
+      decide(`${far.map(m => m.name).join(', ')} köye ~${dist} blok uzakta, yürüyerek geliyor.`)
+    }
+  }
+
   function tick () {
     if (!members.size) return
     const now = Date.now()
@@ -635,6 +654,7 @@ function createEkip ({ say, log, config, prefix, getBot, getHome, getDepot, onAl
       if (m.online && m.status && now - m.status.at > T.staleStatus) m.online = false // eski bilgiyle karar verme
     }
     morningTick(night)
+    farTick()
     if (!auto) return
     nightTick(night)
     alarmTick(now)
@@ -701,6 +721,11 @@ function createEkip ({ say, log, config, prefix, getBot, getHome, getDepot, onAl
     if (s.fighting) extra = ` savaşta:${s.fighting}`
     else if (s.sleeping) extra = ' uyuyor'
     else if (s.job) extra = ` ${s.job.kind} ${s.job.done}/${s.job.count || '∞'}`
+    // Köyden uzaksa ne kadar uzakta olduğunu da söyle (yolda mı, yerinde mi anlaşılsın)
+    if (village && s.pos) {
+      const d = Math.round(d2(s.pos, village.center))
+      if (d > village.radius + 16) extra += ` köye ${d} blok`
+    }
     return `${m.name}: ${roleText(m.role)}${tag} can${s.hp} açlık${s.food}${extra}`
   }
 
@@ -830,7 +855,8 @@ function createEkip ({ say, log, config, prefix, getBot, getHome, getDepot, onAl
       village = { center: here, radius: r }
       if (action === 'koru' || action === 'savun') {
         const targets = list().filter(m => m.role !== 'muhafiz')
-        targets.forEach(m => userSetRole(m, 'bekci', {}, false))
+        // Meslek emrini assignGuards bölgesiyle birlikte tek seferde gönderir
+        targets.forEach(m => { m.role = 'bekci'; m.override = null; m.pinned = false; m.coveringFor = null })
         const guards = assignGuards()
         if (!guards.length) return say('Köyü koruyacak kimse yok. Önce "bot ekip kur 5" de.')
         say(`Herkes köy nöbetine! Merkez ${here.x} ${here.z}, ${r} blok.`)
