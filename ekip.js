@@ -453,11 +453,33 @@ function createEkip ({ say, log, config, prefix, getBot, getHome }) {
     say('Bu ekip komutunu bilmiyorum. "bot ekip yardım" yaz.')
   }
 
+  // Tek bir yardımcıya doğrudan emir: "claude_3 gel" / "claude_3 bekçi" / "claude_3 git"
+  function direct (username, name, args, player) {
+    const m = findTargets(name)[0]
+    if (!m) return say(`${name} diye biri yok ekipte.`)
+    const word = args[0]
+    const here = player ? pos3(player.position) : null
+    if (ROLE_ALIASES[word]) return command(username, ['görev', name, ...args], player)
+    if (word === 'gel') {
+      if (!here) return say('Seni göremiyorum.')
+      order(m, { type: 'goto', pos: here, radius: 3, ms: 60000 })
+      return say(`${m.name}, ${username}'in yanına git!`)
+    }
+    if (word === 'takip' || word === 'dur') {
+      setRole(m, word, { owner: username })
+      return say(word === 'takip' ? `${m.name} seni takip ediyor.` : `${m.name} durdu.`)
+    }
+    if (word === 'ver') { order(m, { type: 'give', to: username, all: false }); return say(`${m.name} eşyalarını getiriyor.`) }
+    if (word === 'git' || word === 'çık' || word === 'cik' || word === 'kov') return command(username, ['çıkar', name], player)
+    if (!word || word === 'durum') return say(statusLine(m), true)
+    say(`${m.name}'e şunları diyebilirsin: gel, takip, dur, ver, durum, git, ya da bir meslek.`)
+  }
+
   function setHome (home) {
     if (!village && home) village = { center: pos3(home), radius: 24 }
   }
 
-  return { command, setHome, members, getVillage: () => village, killAll }
+  return { command, direct, setHome, members, getVillage: () => village, killAll }
 }
 
 module.exports = { createEkip, ROLE_ALIASES, PLAN, MAX }

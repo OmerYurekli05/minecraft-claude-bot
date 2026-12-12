@@ -73,6 +73,10 @@ bir süreçte çalışır, chat'e yazmaz (spam olmasın diye), sadece Claude'dan
 | `bot ekip gel` / `takip` / `dur` / `ver` | Toplu emirler |
 | `bot ekip işe dön` | Herkes varsayılan mesleğine döner |
 
+**İsimle seslenme:** Şefe `bot ...` yerine `claude ...` diye de seslenebilirsin. Tek bir yardımcıya doğrudan:
+`claude_3 gel`, `claude_3 takip`, `claude_3 dur`, `claude_3 ver`, `claude_3 durum`, `claude_3 git` (ekipten çıkar),
+`claude_3 madenci demir` (meslek ver).
+
 **Meslekler**
 
 - **Bekçi:** Köyün kendi bölgesinde devriye gezer. Bekçiler köyün etrafına saat kadranı gibi eşit dağıtılır.
